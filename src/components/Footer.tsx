@@ -71,8 +71,8 @@ export default function Footer() {
               <Image
                 src="/logo.png"
                 alt="CareSync Logo"
-                width={210}
-                height={64}
+                width={213}
+                height={77}
                 className="h-14 w-auto object-contain sm:h-16"
                 priority
               />
