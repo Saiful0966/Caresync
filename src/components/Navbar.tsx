@@ -1,27 +1,32 @@
+
+
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
+import toast from "react-hot-toast";
 import {
   Menu,
   X,
   ChevronDown,
-  LayoutDashboard,
-  CalendarCheck,
-  UserCog,
+  ChevronUp,
+  LayoutGrid,
+  Calendar,
+  Settings,
   LogOut,
   Sparkles,
+  UserCheck,
 } from "lucide-react";
-
-type Role = "Admin" | "Operator" | "patient";
+import { authClient } from "@/lib/auth-client";
 
 interface AuthUser {
-  name: string;
-  email: string;
-  role: Role;
-  avatar?: string;
+  name?: string | null;
+  email?: string | null;
+  role?: string | null;
+  image?: string | null;
+  avatar?: string | null;
 }
 
 interface NavbarProps {
@@ -37,23 +42,76 @@ const NAV_LINKS = [
   { label: "AI Health Assistant", href: "/ai-assistant", isAi: true },
 ];
 
-function getDashboardPath(role: Role) {
-  if (role === "Admin") return "/dashboard/admin";
-  if (role === "Operator") return "/dashboard/operator";
+function getDashboardPath(role?: string | null) {
+  const normalized = (role || "patient").toLowerCase();
+  if (normalized === "admin") return "/dashboard/admin";
+  if (normalized === "doctor" || normalized === "operator") {
+    return "/dashboard/doctor";
+  }
   return "/dashboard/patient";
 }
 
-export default function Navbar({ user = null, onLogout }: NavbarProps) {
+function getInitial(name?: string | null, email?: string | null) {
+  const source = (name || email || "U").trim();
+  return source.charAt(0).toUpperCase() || "U";
+}
+
+function UserAvatar({
+  src,
+  name,
+  email,
+  size = "sm",
+}: {
+  src?: string | null;
+  name?: string | null;
+  email?: string | null;
+  size?: "sm" | "md";
+}) {
+  const [imgError, setImgError] = useState(false);
+  const initial = getInitial(name, email);
+  const dimClass =
+    size === "md" ? "h-12 w-12 text-base" : "h-9 w-9 text-sm";
+
+  if (src && !imgError) {
+    return (
+      <img
+        src={src}
+        alt={name || "User avatar"}
+        onError={() => setImgError(true)}
+        className={`${dimClass} rounded-full object-cover border border-blue-200/80 shrink-0`}
+      />
+    );
+  }
+
+  return (
+    <div
+      aria-label={name || "User avatar"}
+      className={`${dimClass} flex items-center justify-center rounded-full bg-[#2563EB] font-bold text-white border border-blue-200 shrink-0 select-none`}
+    >
+      {initial}
+    </div>
+  );
+}
+
+export default function Navbar({ user: propUser, onLogout }: NavbarProps) {
   const pathname = usePathname();
   const router = useRouter();
 
+  const { data: session, isPending } = authClient.useSession();
+  const sessionUser = session?.user as AuthUser | undefined;
+  const activeUser = propUser !== undefined ? propUser : sessionUser || null;
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target as Node)
+      ) {
         setDropdownOpen(false);
       }
     }
@@ -61,20 +119,37 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleLogoutClick = () => {
+  const handleLogoutClick = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
     setDropdownOpen(false);
     setMobileOpen(false);
-    if (onLogout) {
-      onLogout();
-    } else {
-      router.push("/login");
+
+    try {
+      if (onLogout) {
+        onLogout();
+      } else {
+        await authClient.signOut();
+        toast.success("Logged out successfully.");
+        router.push("/login");
+        router.refresh();
+      }
+    } catch {
+      toast.error("Failed to log out. Please try again.");
+    } finally {
+      setLoggingOut(false);
     }
   };
+
+  const avatarSrc = activeUser?.image || activeUser?.avatar || null;
+  const displayName = activeUser?.name || activeUser?.email || "User";
+  const displayEmail = activeUser?.email || "";
+  const displayRole = activeUser?.role || "Patient";
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-slate-100 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        {/* Brand Logo */}
+        {/*  Logo */}
         <Link href="/" className="flex items-center shrink-0">
           <Image
             src="/logo.png"
@@ -86,7 +161,7 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
           />
         </Link>
 
-        {/* Desktop Nav Links */}
+        {/*  Nav Links */}
         <nav className="hidden lg:flex items-center gap-7">
           {NAV_LINKS.map((item) => {
             const isActive =
@@ -104,7 +179,9 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
                     : "text-slate-700 hover:text-[#2563EB]"
                 }`}
               >
-                {item.isAi && <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" />}
+                {item.isAi && (
+                  <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" />
+                )}
                 <span>{item.label}</span>
                 {isActive && (
                   <span className="absolute inset-x-0 -bottom-[1px] h-0.5 rounded-full bg-[#2563EB]" />
@@ -114,9 +191,11 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
           })}
         </nav>
 
-        {/* Desktop Auth Actions */}
+        {/* Desktop  Actions */}
         <div className="hidden lg:flex items-center gap-3">
-          {!user ? (
+          {isPending && propUser === undefined ? (
+            <div className="h-11 w-40 animate-pulse rounded-full bg-slate-100" />
+          ) : !activeUser ? (
             <>
               <Link
                 href="/login"
@@ -133,61 +212,97 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
             </>
           ) : (
             <div className="relative" ref={dropdownRef}>
+              {/* Pill Trigger Avatar/Initial  Side Name  Chevron */}
               <button
                 type="button"
                 onClick={() => setDropdownOpen((prev) => !prev)}
-                className="flex items-center gap-2.5 rounded-full border border-slate-200 bg-slate-50/70 py-1 pl-1.5 pr-3 text-left transition hover:bg-slate-100"
+                className="flex items-center gap-3 rounded-full border border-blue-200/80 bg-gradient-to-r from-[#eef5ff] to-[#e4efff] py-1.5 pl-1.5 pr-4 shadow-[0_6px_18px_rgba(37,99,235,0.08)] transition hover:border-blue-300 hover:from-[#e6f0ff] hover:to-[#dbeafe] cursor-pointer"
               >
-                <img
-                  src={user.avatar || "/logo.png"}
-                  alt={user.name}
-                  className="h-8 w-8 rounded-full object-cover border border-blue-100"
+                <UserAvatar
+                  src={avatarSrc}
+                  name={activeUser.name}
+                  email={activeUser.email}
+                  size="sm"
                 />
-                <div className="leading-tight">
-                  <p className="text-xs font-semibold text-slate-900">
-                    {user.name}
-                  </p>
-                  <span className="inline-block rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-[#2563EB]">
-                    {user.role}
-                  </span>
-                </div>
-                <ChevronDown className="h-4 w-4 text-slate-500" />
+                <span className="max-w-[150px] truncate text-sm font-semibold text-[#172554]">
+                  {displayName}
+                </span>
+                {dropdownOpen ? (
+                  <ChevronUp className="h-4 w-4 text-[#172554]" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-[#172554]" />
+                )}
               </button>
 
+              {/* Dropdown Card */}
               {dropdownOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
-                  <Link
-                    href={getDashboardPath(user.role)}
-                    onClick={() => setDropdownOpen(false)}
-                    className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                  >
-                    <LayoutDashboard className="h-4 w-4 text-[#2563EB]" />
-                    Dashboard
-                  </Link>
-                  <Link
-                    href="/dashboard/appointments"
-                    onClick={() => setDropdownOpen(false)}
-                    className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                  >
-                    <CalendarCheck className="h-4 w-4 text-[#2563EB]" />
-                    My Appointments
-                  </Link>
-                  <Link
-                    href="/profile"
-                    onClick={() => setDropdownOpen(false)}
-                    className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                  >
-                    <UserCog className="h-4 w-4 text-[#2563EB]" />
-                    Profile Settings
-                  </Link>
-                  <div className="my-1 border-t border-slate-100" />
+                <div className="absolute right-0 mt-2.5 w-64 rounded-2xl border border-slate-200/80 bg-white p-2 shadow-[0_16px_36px_rgba(15,23,42,0.12)]">
+                  {/* Profile Header */}
+                  <div className="flex items-center gap-3 px-2.5 py-2.5">
+                    <UserAvatar
+                      src={avatarSrc}
+                      name={activeUser.name}
+                      email={activeUser.email}
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-slate-900">
+                        {displayName}
+                      </p>
+                      {displayEmail && (
+                        <p className="truncate text-xs text-slate-500">
+                          {displayEmail}
+                        </p>
+                      )}
+                      <span className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#2563EB]">
+                        <UserCheck className="h-3 w-3" />
+                        {displayRole}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  {/* Menu Items */}
+                  <div className="space-y-0.5">
+                    <Link
+                      href={getDashboardPath(activeUser.role)}
+                      onClick={() => setDropdownOpen(false)}
+                      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
+                    >
+                      <LayoutGrid className="h-4 w-4 text-slate-700" />
+                      <span>My Dashboard</span>
+                    </Link>
+
+                    {/* <Link
+                      href="/my-appointments"
+                      onClick={() => setDropdownOpen(false)}
+                      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
+                    >
+                      <Calendar className="h-4 w-4 text-slate-700" />
+                      <span>My Appointments</span>
+                    </Link> */}
+
+                    <Link
+                      href="/profile"
+                      onClick={() => setDropdownOpen(false)}
+                      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
+                    >
+                      <Settings className="h-4 w-4 text-slate-700" />
+                      <span>Profile Settings</span>
+                    </Link>
+                  </div>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
                   <button
                     type="button"
+                    disabled={loggingOut}
                     onClick={handleLogoutClick}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-rose-600 transition hover:bg-rose-50 disabled:opacity-60 cursor-pointer"
                   >
                     <LogOut className="h-4 w-4" />
-                    Logout
+                    <span>{loggingOut ? "Logging out..." : "Logout"}</span>
                   </button>
                 </div>
               )}
@@ -202,7 +317,11 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
           className="inline-flex items-center justify-center rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"
           aria-label="Toggle Menu"
         >
-          {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+          {mobileOpen ? (
+            <X className="h-6 w-6" />
+          ) : (
+            <Menu className="h-6 w-6" />
+          )}
         </button>
       </div>
 
@@ -234,7 +353,7 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
           </div>
 
           <div className="mt-4 border-t border-slate-100 pt-4">
-            {!user ? (
+            {!activeUser ? (
               <div className="flex items-center gap-3">
                 <Link
                   href="/login"
@@ -252,47 +371,65 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
                 </Link>
               </div>
             ) : (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2.5 px-2 py-1">
-                  <img
-                    src={user.avatar || "/logo.png"}
-                    alt={user.name}
-                    className="h-9 w-9 rounded-full object-cover"
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-3 px-2 py-2">
+                  <UserAvatar
+                    src={avatarSrc}
+                    name={activeUser.name}
+                    email={activeUser.email}
+                    size="md"
                   />
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">
-                      {user.name}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-slate-900">
+                      {displayName}
                     </p>
-                    <p className="text-xs text-[#2563EB]">{user.role}</p>
+                    {displayEmail && (
+                      <p className="truncate text-xs text-slate-500">
+                        {displayEmail}
+                      </p>
+                    )}
+                    <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#2563EB]">
+                      <UserCheck className="h-3 w-3" />
+                      {displayRole}
+                    </span>
                   </div>
                 </div>
+
                 <Link
-                  href={getDashboardPath(user.role)}
+                  href={getDashboardPath(activeUser.role)}
                   onClick={() => setMobileOpen(false)}
-                  className="block rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                 >
-                  Dashboard
+                  <LayoutGrid className="h-4 w-4 text-slate-700" />
+                  <span>My Dashboard</span>
                 </Link>
+
                 <Link
-                  href="/dashboard/appointments"
+                  href="/my-appointments"
                   onClick={() => setMobileOpen(false)}
-                  className="block rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                 >
-                  My Appointments
+                  <Calendar className="h-4 w-4 text-slate-700" />
+                  <span>My Appointments</span>
                 </Link>
+
                 <Link
                   href="/profile"
                   onClick={() => setMobileOpen(false)}
-                  className="block rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                 >
-                  Profile Settings
+                  <Settings className="h-4 w-4 text-slate-700" />
+                  <span>Profile Settings</span>
                 </Link>
+
                 <button
                   type="button"
+                  disabled={loggingOut}
                   onClick={handleLogoutClick}
-                  className="w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-60"
                 >
-                  Logout
+                  <LogOut className="h-4 w-4" />
+                  <span>{loggingOut ? "Logging out..." : "Logout"}</span>
                 </button>
               </div>
             )}

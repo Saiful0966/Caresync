@@ -1,9 +1,11 @@
+
 "use client";
 
 import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import toast from "react-hot-toast";
 import {
   Mail,
   Lock,
@@ -12,6 +14,7 @@ import {
   ArrowRight,
   ShieldCheck,
 } from "lucide-react";
+import { authClient } from "@/lib/auth-client";
 
 type RoleTab = "patient" | "doctor";
 
@@ -30,18 +33,52 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
 
-    if (!identifier.trim() || !password) {
-      setError("Please enter your email/phone number and password.");
+    const trimmedIdentifier = identifier.trim();
+
+    if (!trimmedIdentifier || !password) {
+      const msg = "Please enter your email/phone number and password.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (!trimmedIdentifier.includes("@")) {
+      const msg = "Please sign in using your registered email address.";
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
     setSubmitting(true);
+    const toastId = toast.loading("Signing in to CareSync...");
+
     try {
-      // Connect your auth / API endpoint here if needed
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      router.push(role === "doctor" ? "/doctor/dashboard" : "/dashboard");
+      const { error: signInError } = await authClient.signIn.email({
+        email: trimmedIdentifier,
+        password,
+        rememberMe,
+        callbackURL: "/",
+      });
+
+      if (signInError) {
+        const message =
+          signInError.message || "Invalid credentials. Please try again.";
+        setError(message);
+        toast.error(message, { id: toastId });
+        return;
+      }
+
+      toast.success("Signed in successfully! Welcome back.", {
+        id: toastId,
+        duration: 3000,
+      });
+
+      router.push("/");
+      router.refresh();
     } catch {
-      setError("Invalid credentials. Please try again.");
+      const message = "Something went wrong. Please try again.";
+      setError(message);
+      toast.error(message, { id: toastId });
     } finally {
       setSubmitting(false);
     }
@@ -50,14 +87,15 @@ export default function LoginPage() {
   return (
     <section className="w-full bg-white py-10 sm:py-14">
       <div className="mx-auto max-w-5xl px-4 sm:px-6">
-        {/* Single Seamless Split Card */}
+        {/* Split Card */}
         <div className="grid overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-[0_14px_40px_rgba(15,23,42,0.06)] lg:grid-cols-12">
-          {/* Left Side: Full-bleed Login Image + Text Overlay */}
+          {/* Left Side Login Image & Text */}
           <div className="relative hidden min-h-[540px] flex-col justify-between overflow-hidden bg-[#eef5ff] lg:col-span-6 lg:flex">
             <Image
               src="/login-image.png"
               alt="Welcome Back to CareSync"
               fill
+              sizes="(max-width: 1024px) 100vw, 50vw"
               className="object-cover object-top"
               priority
             />
@@ -67,7 +105,7 @@ export default function LoginPage() {
               className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-[#eef5ff]/75 via-58% to-[#eef5ff]"
             />
 
-            {/* Top spacer so text sits cleanly over the lower-mid area */}
+            {/* Top spacer text  */}
             <div className="h-24" />
 
             <div className="relative z-10 flex flex-col items-center px-8 pb-20 text-center">
@@ -86,9 +124,9 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {/* Right Side: Clean Sign In Form */}
+          {/* Right Side  Sign In Form */}
           <div className="flex flex-col justify-center p-6 sm:p-8 lg:col-span-6 lg:p-10">
-            {/* Top Brand + Sign Up Link */}
+            {/* Top Brand  Sign Up Link */}
             <div className="flex items-center justify-between gap-3">
               <Link href="/" className="inline-flex items-center">
                 <Image
@@ -122,7 +160,7 @@ export default function LoginPage() {
               </p>
             </div>
 
-            {/* Role Tabs: Doctor (left) & Patient (right, default selected) */}
+            {/* Role  Doctor & Patient */}
             <div
               role="tablist"
               aria-label="Account Type"
@@ -244,7 +282,7 @@ export default function LoginPage() {
               <div className="h-px flex-1 bg-slate-200" />
             </div>
 
-            {/* Google Sign In Only */}
+            {/* Google Sign in */}
             <button
               type="button"
               className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 sm:text-sm cursor-pointer"

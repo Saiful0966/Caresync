@@ -1,9 +1,11 @@
+
 "use client";
 
 import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import toast from "react-hot-toast";
 import {
   User,
   Phone,
@@ -14,6 +16,7 @@ import {
   ArrowRight,
   Users,
 } from "lucide-react";
+import { authClient } from "@/lib/auth-client";
 
 type RoleTab = "patient" | "doctor";
 
@@ -37,7 +40,9 @@ export default function RegisterPage() {
     setError("");
 
     if (!fullName.trim() || !phone.trim() || !email.trim() || !password) {
-      setError("Please fill in all required fields.");
+      const msg = "Please fill in all required fields.";
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -45,44 +50,96 @@ export default function RegisterPage() {
     const hasLowercase = /[a-z]/.test(password);
 
     if (password.length < 6 || !hasUppercase || !hasLowercase) {
-      setError(
-        "Password must be at least 6 characters and include at least one uppercase and one lowercase letter."
-      );
+      const msg =
+        "Password must be at least 6 characters with 1 uppercase and 1 lowercase letter.";
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
     if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+      const msg = "Passwords do not match. Please double-check.";
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
     if (!agreed) {
-      setError("Please agree to the Terms of Service and Privacy Policy.");
+      const msg = "Please agree to the Terms of Service and Privacy Policy.";
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
     setSubmitting(true);
+    const toastId = toast.loading("Creating your CareSync account...");
+
     try {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      const payload = {
+        name: fullName.trim(),
+        email: email.trim(),
+        password,
+        phone: phone.trim(),
+        role: role === "doctor" ? "Doctor" : "Patient",
+        callbackURL: "/login",
+      };
+
+      const { error: signUpError } = await authClient.signUp.email(
+        payload as Parameters<typeof authClient.signUp.email>[0]
+      );
+
+      if (signUpError) {
+        const message =
+          signUpError.message ||
+          "Could not create account. Please check your details and try again.";
+        setError(message);
+        toast.error(message, { id: toastId });
+        return;
+      }
+
+      toast.success("Registration successful! Please log in.", {
+        id: toastId,
+        duration: 3500,
+      });
       router.push("/login");
     } catch {
-      setError("Something went wrong. Please try again.");
+      const message = "Something went wrong. Please try again.";
+      setError(message);
+      toast.error(message, { id: toastId });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGoogleSignUp = async () => {
+    const toastId = toast.loading("Redirecting to Google...");
+    try {
+      const { error: socialError } = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: "/",
+      });
+
+      if (socialError) {
+        toast.error(socialError.message || "Google sign-up failed.", {
+          id: toastId,
+        });
+      }
+    } catch {
+      toast.error("Unable to start Google sign-up.", { id: toastId });
     }
   };
 
   return (
     <section className="w-full bg-white py-10 sm:py-14">
       <div className="mx-auto max-w-5xl px-4 sm:px-6">
-        
         <div className="grid overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-[0_14px_40px_rgba(15,23,42,0.06)] lg:grid-cols-12">
-          {/* Left Side  Register Image & Text  */}
+          {/* Left Side Register Image & Text */}
           <div className="relative hidden min-h-[560px] flex-col justify-between overflow-hidden bg-[#eef5ff] lg:col-span-6 lg:flex">
             <Image
               src="/register-image.png"
               alt="Join CareSync Today"
               fill
+              sizes="(max-width: 1024px) 100vw, 50vw"
               className="object-cover object-top"
               priority
             />
@@ -92,7 +149,6 @@ export default function RegisterPage() {
               className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-[#eef5ff]/75 via-58% to-[#eef5ff]"
             />
 
-            {/* Top text */}
             <div className="h-24" />
 
             <div className="relative z-10 flex flex-col items-center px-8 pb-24 text-center">
@@ -113,7 +169,7 @@ export default function RegisterPage() {
             </div>
           </div>
 
-          {/* Right Side Clean Form */}
+          {/* Right Side Form */}
           <div className="p-6 sm:p-8 lg:col-span-6 lg:p-10">
             {/* Top Brand & Login Link */}
             <div className="flex items-center justify-between gap-3">
@@ -149,7 +205,7 @@ export default function RegisterPage() {
               </p>
             </div>
 
-            {/* Role  Doctor & Patient  */}
+            {/* Role Doctor & Patient */}
             <div
               role="tablist"
               aria-label="Account Type"
@@ -342,9 +398,10 @@ export default function RegisterPage() {
               <div className="h-px flex-1 bg-slate-200" />
             </div>
 
-            {/* Google  */}
+            {/* Google */}
             <button
               type="button"
+              onClick={handleGoogleSignUp}
               className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 sm:text-sm cursor-pointer"
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
