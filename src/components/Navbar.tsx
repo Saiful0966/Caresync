@@ -266,7 +266,7 @@ export default function Navbar({ user: propUser, onLogout }: NavbarProps) {
                   {/* Menu Items */}
                   <div className="space-y-0.5">
                     <Link
-                      href={getDashboardPath(activeUser.role)}
+                      href="/dashboard"
                       onClick={() => setDropdownOpen(false)}
                       className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
                     >
@@ -274,14 +274,14 @@ export default function Navbar({ user: propUser, onLogout }: NavbarProps) {
                       <span>My Dashboard</span>
                     </Link>
 
-                    {/* <Link
+                    <Link
                       href="/my-appointments"
                       onClick={() => setDropdownOpen(false)}
                       className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
                     >
                       <Calendar className="h-4 w-4 text-slate-700" />
                       <span>My Appointments</span>
-                    </Link> */}
+                    </Link>
 
                     <Link
                       href="/profile"
@@ -396,7 +396,7 @@ export default function Navbar({ user: propUser, onLogout }: NavbarProps) {
                 </div>
 
                 <Link
-                  href={getDashboardPath(activeUser.role)}
+                  href="/dashboard"
                   onClick={() => setMobileOpen(false)}
                   className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                 >
