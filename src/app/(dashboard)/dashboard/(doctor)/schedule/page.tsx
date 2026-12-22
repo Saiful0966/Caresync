@@ -15,11 +15,14 @@ import {
 import { authClient } from "@/lib/auth-client";
 
 type SlotMode = "Online" | "In-Person";
-type SlotStatus = "Available" | "Booked";
+type SlotStatus = "Pending" | "Available" | "Booked" | "Rejected";
 
 interface SlotItem {
   _id: string;
   doctorId: string;
+  doctorName?: string;
+  doctorEmail?: string;
+  doctorPhone?: string;
   date: string;
   startTime: string;
   endTime: string;
@@ -65,10 +68,24 @@ const INITIAL_FORM = {
   mode: "Online" as SlotMode,
 };
 
+function normalizeStatus(raw: unknown): SlotStatus {
+  const value = String(raw || "").toLowerCase();
+  if (value === "booked") return "Booked";
+  if (value === "available") return "Available";
+  if (value === "rejected") return "Rejected";
+  return "Pending";
+}
+
 export default function SchedulePage() {
   const { data: session } = authClient.useSession();
-  const doctorId =
-    (session?.user as { id?: string } | undefined)?.id || "doctor-demo";
+  const sessionUser = session?.user as
+    | { id?: string; name?: string; email?: string; phone?: string }
+    | undefined;
+
+  const doctorId = sessionUser?.id || "doctor-demo";
+  const doctorName = sessionUser?.name || "";
+  const doctorEmail = sessionUser?.email || "";
+  const doctorPhone = sessionUser?.phone || "";
 
   const [slots, setSlots] = useState<SlotItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -101,15 +118,19 @@ export default function SchedulePage() {
           (item) => ({
             _id: String(item._id),
             doctorId: String(item.doctorId || doctorId),
+            doctorName: item.doctorName ? String(item.doctorName) : doctorName,
+            doctorEmail: item.doctorEmail
+              ? String(item.doctorEmail)
+              : doctorEmail,
+            doctorPhone: item.doctorPhone
+              ? String(item.doctorPhone)
+              : doctorPhone,
             date: String(item.date || ""),
             startTime: String(item.startTime || "09:00 AM"),
             endTime: String(item.endTime || "09:30 AM"),
             mode: item.mode === "In-Person" ? "In-Person" : "Online",
             fee: Number(item.fee) || 1500,
-            status:
-              String(item.status).toLowerCase() === "booked"
-                ? "Booked"
-                : "Available",
+            status: normalizeStatus(item.status),
           })
         );
         setSlots(normalized);
@@ -129,7 +150,7 @@ export default function SchedulePage() {
     return () => {
       cancelled = true;
     };
-  }, [doctorId, reloadTick]);
+  }, [doctorId, doctorName, doctorEmail, doctorPhone, reloadTick]);
 
   const openAddModal = () => {
     setEditingSlot(null);
@@ -165,12 +186,15 @@ export default function SchedulePage() {
     setSubmitting(true);
     const payload = {
       doctorId,
+      doctorName: editingSlot?.doctorName || doctorName,
+      doctorEmail: editingSlot?.doctorEmail || doctorEmail,
+      doctorPhone: editingSlot?.doctorPhone || doctorPhone,
       date: form.date,
       startTime: form.startTime,
       endTime: form.endTime,
       fee: Number(form.fee) || 1500,
       mode: form.mode,
-      status: editingSlot ? editingSlot.status.toLowerCase() : "available",
+      status: editingSlot ? editingSlot.status.toLowerCase() : "pending",
     };
 
     try {
@@ -189,7 +213,7 @@ export default function SchedulePage() {
           body: JSON.stringify(payload),
         });
         if (!res.ok) throw new Error("Create failed");
-        toast.success("Time slot published.");
+        toast.success("Time slot sent for admin approval.");
       }
 
       setModalOpen(false);
@@ -312,6 +336,10 @@ export default function SchedulePage() {
                         className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                           slot.status === "Available"
                             ? "bg-emerald-50 text-emerald-700"
+                            : slot.status === "Pending"
+                            ? "bg-amber-50 text-amber-700"
+                            : slot.status === "Rejected"
+                            ? "bg-rose-50 text-rose-700"
                             : "bg-slate-100 text-slate-600"
                         }`}
                       >
@@ -319,6 +347,10 @@ export default function SchedulePage() {
                           className={`h-1.5 w-1.5 rounded-full ${
                             slot.status === "Available"
                               ? "bg-emerald-500"
+                              : slot.status === "Pending"
+                              ? "bg-amber-500"
+                              : slot.status === "Rejected"
+                              ? "bg-rose-500"
                               : "bg-slate-400"
                           }`}
                         />
