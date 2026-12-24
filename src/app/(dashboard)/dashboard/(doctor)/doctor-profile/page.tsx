@@ -1,6 +1,4 @@
 
-
-
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
@@ -8,11 +6,11 @@ import toast from "react-hot-toast";
 import {
   Award,
   Briefcase,
-  Camera,
   Check,
   CheckCircle2,
   Globe,
   GraduationCap,
+  Link2,
   Lock,
   Mail,
   MapPin,
@@ -30,7 +28,7 @@ import {
 export interface DoctorProfileData {
   _id?: string;
   fullName: string;
-  email: string; 
+  email: string;
   phone: string;
   gender: "Male" | "Female";
   dateOfBirth: string;
@@ -54,7 +52,6 @@ export interface DoctorProfileData {
   education: string[];
 }
 
-// const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
 ).replace(/\/+$/, "");
@@ -85,6 +82,7 @@ const DEFAULT_PROFILE: DoctorProfileData = {
   totalPatientsSeen: 0,
   experienceYears: 6,
   verified: true,
+  avatarUrl: "",
   education: [
     "MBBS – Dhaka Medical College (DMC)",
     "FCPS (Cardiology) – BCPS, Bangladesh",
@@ -123,6 +121,23 @@ function computeCompleteness(profile: DoctorProfileData): number {
   return Math.round((done / checks.length) * 100);
 }
 
+function normalizeImageUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("data:image/")) return trimmed;
+  if (trimmed.startsWith("/")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    // Ignore invalid URLs
+  }
+  return "";
+}
+
 /** Patient-facing full Doctor Profile view */
 export function PatientDoctorProfileView({
   doctor,
@@ -135,14 +150,15 @@ export function PatientDoctorProfileView({
     0,
     Math.min(100, (Number(doctor.rating || 0) / 5) * 100)
   );
+  const avatarSrc = normalizeImageUrl(doctor.avatarUrl);
 
   return (
     <div className="w-full space-y-5 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
         <div className="flex items-center gap-4">
-          {doctor.avatarUrl ? (
+          {avatarSrc ? (
             <img
-              src={doctor.avatarUrl}
+              src={avatarSrc}
               alt={doctor.fullName}
               className="h-20 w-20 rounded-2xl border-2 border-blue-100 object-cover"
             />
@@ -223,6 +239,32 @@ export function PatientDoctorProfileView({
         </div>
       </div>
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-4">
+          <p className="text-xs font-semibold text-blue-700">
+            In-Clinic Fee (৳)
+          </p>
+          <p className="mt-1 text-xl font-extrabold text-slate-900">
+            ৳{Number(doctor.inClinicFee || 0).toLocaleString("en-US")}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Per physical chamber visit
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4">
+          <p className="text-xs font-semibold text-emerald-700">
+            Online Video Fee (৳)
+          </p>
+          <p className="mt-1 text-xl font-extrabold text-slate-900">
+            ৳{Number(doctor.onlineFee || 0).toLocaleString("en-US")}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Per live video consultation
+          </p>
+        </div>
+      </div>
+
       <div className="space-y-2 rounded-2xl border border-blue-100 bg-blue-50/40 p-4">
         <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
           Professional Bio &amp; About
@@ -232,9 +274,7 @@ export function PatientDoctorProfileView({
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2 rounded-2xl border border-slate-200/80 p-4">
-          <h3 className="text-sm font-bold text-slate-900">
-            Sub-Specialties
-          </h3>
+          <h3 className="text-sm font-bold text-slate-900">Sub-Specialties</h3>
           <div className="flex flex-wrap gap-1.5">
             {doctor.subSpecialties.map((tag) => (
               <span
@@ -332,7 +372,7 @@ export default function DoctorMyProfilePage() {
           });
           if (sessionRes.ok) {
             const sessionData = (await sessionRes.json()) as {
-              user?: { email?: string };
+              user?: { email?: string; image?: string };
             };
             if (sessionData?.user?.email) {
               email = sessionData.user.email.toLowerCase();
@@ -372,11 +412,16 @@ export default function DoctorMyProfilePage() {
               data.primarySpecialty ||
               data.specialtyTitle ||
               nextProfile.primarySpecialty;
+            const rawRecord = data as Record<string, unknown>;
+            const savedAvatar = normalizeImageUrl(
+              data.avatarUrl ?? rawRecord.image ?? ""
+            );
 
             nextProfile = {
               ...nextProfile,
               ...data,
               email,
+              avatarUrl: savedAvatar,
               gender: normalizedGender,
               primarySpecialty: specialty,
               specialtyTitle: specialty,
@@ -421,23 +466,13 @@ export default function DoctorMyProfilePage() {
     };
   }, [fetchDynamicPatientsCount]);
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setProfile((prev) => ({ ...prev, avatarUrl: reader.result as string }));
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
   const handleSaveProfile = async () => {
     setSaving(true);
     try {
+      const cleanedAvatar = normalizeImageUrl(profile.avatarUrl);
       const payload = {
         fullName: profile.fullName,
+        name: profile.fullName,
         phone: profile.phone,
         gender: profile.gender,
         dateOfBirth: profile.dateOfBirth,
@@ -447,6 +482,7 @@ export default function DoctorMyProfilePage() {
         specialtyTitle: profile.primarySpecialty,
         bio: profile.bio,
         primarySpecialty: profile.primarySpecialty,
+        department: profile.primarySpecialty,
         subSpecialties: profile.subSpecialties,
         inClinicFee: Number(profile.inClinicFee) || 0,
         onlineFee: Number(profile.onlineFee) || 0,
@@ -454,6 +490,8 @@ export default function DoctorMyProfilePage() {
         location: profile.location,
         languages: profile.languages,
         education: profile.education,
+        avatarUrl: cleanedAvatar,
+        image: cleanedAvatar,
       };
 
       const res = await fetch(
@@ -466,11 +504,40 @@ export default function DoctorMyProfilePage() {
       );
 
       if (!res.ok) throw new Error("Save failed");
+
+      const savedJson = (await res.json().catch(() => null)) as {
+        data?: Partial<DoctorProfileData> & { image?: string };
+      } | null;
+
+      const rawSavedAvatar =
+        savedJson?.data?.avatarUrl ?? savedJson?.data?.image ?? cleanedAvatar;
+      const nextAvatar = normalizeImageUrl(rawSavedAvatar);
+
+      setProfile((prev) => ({
+        ...prev,
+        ...(savedJson?.data || {}),
+        avatarUrl: nextAvatar,
+      }));
+
+      window.dispatchEvent(
+        new CustomEvent("caresync:profile-updated", {
+          detail: {
+            email: profile.email,
+            name: profile.fullName,
+            image: nextAvatar,
+          },
+        })
+      );
+
       setEditingField(null);
       setEditingEduIndex(null);
-      toast.success("Profile updated (Email remains locked).");
+      toast.success("Doctor profile saved successfully.", {
+        id: "profile-toast",
+      });
     } catch {
-      toast.error("Could not save profile to API.");
+      toast.error("Failed to update profile. Please try again.", {
+        id: "profile-toast",
+      });
     } finally {
       setSaving(false);
     }
@@ -536,10 +603,11 @@ export default function DoctorMyProfilePage() {
     0,
     Math.min(100, (Number(profile.rating || 0) / 5) * 100)
   );
+  const avatarSrc = normalizeImageUrl(profile.avatarUrl);
 
   return (
     <div className="w-full space-y-5 px-3 py-4 sm:px-5 lg:px-6">
-      {/* Clean Header Banner (no buttons inside) */}
+      {/* Clean Header Banner */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-blue-700 via-blue-500 to-sky-400 p-6 text-white shadow-sm sm:p-7">
         <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
           My Profile
@@ -573,36 +641,21 @@ export default function DoctorMyProfilePage() {
           {/* Left Profile Summary Card */}
           <aside className="space-y-4 rounded-2xl border border-slate-200/80 bg-white p-6 lg:col-span-4">
             <div className="flex flex-col items-center text-center">
-              <div className="relative">
-                {profile.avatarUrl ? (
-                  <img
-                    src={profile.avatarUrl}
-                    alt={profile.fullName}
-                    className="h-28 w-28 rounded-full border-4 border-blue-100 object-cover"
-                  />
-                ) : (
-                  <div className="flex h-28 w-28 items-center justify-center rounded-full border-4 border-blue-100 bg-blue-50 text-3xl font-extrabold text-blue-700">
-                    {profile.fullName
-                      .split(" ")
-                      .slice(0, 2)
-                      .map((w) => w[0])
-                      .join("")}
-                  </div>
-                )}
-
-                <label
-                  className="absolute right-0 bottom-0 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-blue-600 text-white shadow-md transition hover:bg-blue-700"
-                  title="Change photo"
-                >
-                  <Camera className="h-4 w-4" />
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleAvatarChange}
-                    className="hidden"
-                  />
-                </label>
-              </div>
+              {avatarSrc ? (
+                <img
+                  src={avatarSrc}
+                  alt={profile.fullName}
+                  className="h-28 w-28 rounded-full border-4 border-blue-100 object-cover"
+                />
+              ) : (
+                <div className="flex h-28 w-28 items-center justify-center rounded-full border-4 border-blue-100 bg-blue-50 text-3xl font-extrabold text-blue-700">
+                  {profile.fullName
+                    .split(" ")
+                    .slice(0, 2)
+                    .map((w) => w[0])
+                    .join("")}
+                </div>
+              )}
 
               <h2 className="mt-4 text-xl font-extrabold text-slate-900">
                 {profile.fullName}
@@ -624,7 +677,6 @@ export default function DoctorMyProfilePage() {
                 </span>
               </div>
 
-              {/* Bio right under Verified Doctor & BMDC */}
               <div className="mt-3.5 w-full rounded-2xl border border-blue-100 bg-blue-50/50 p-3 text-left">
                 <p className="text-[10px] font-bold tracking-wide text-blue-700 uppercase">
                   Professional Bio &amp; About
@@ -845,6 +897,23 @@ export default function DoctorMyProfilePage() {
                     onChange={(e) =>
                       setProfile((p) => ({ ...p, bloodGroup: e.target.value }))
                     }
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                {/* Profile Image URL right above Medical Council Reg No */}
+                <div className="sm:col-span-3">
+                  <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                    <Link2 className="h-3.5 w-3.5 text-blue-600" />
+                    Profile Image URL
+                  </label>
+                  <input
+                    type="url"
+                    value={profile.avatarUrl || ""}
+                    onChange={(e) =>
+                      setProfile((p) => ({ ...p, avatarUrl: e.target.value }))
+                    }
+                    placeholder="https://example.com/doctor.jpg"
                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
                   />
                 </div>

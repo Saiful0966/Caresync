@@ -182,22 +182,32 @@ export default function SpecialistsDirectoryPage() {
     return map;
   }, [slots]);
 
+  // const activeDoctors = useMemo(() => {
+  //   return doctors.filter((doc) => {
+  //     const st = String(doc.status || "").toLowerCase();
+  //     if (
+  //       st === "suspended" ||
+  //       st === "rejected" ||
+  //       st === "inactive" ||
+  //       st === "pending"
+  //     ) {
+  //       return false;
+  //     }
+  //     const v = String(doc.verificationStatus || "").toLowerCase();
+  //     if (v === "pending" || v === "rejected") return false;
+  //     return isDoctorVerified(doc) || st === "active";
+  //   });
+  // }, [doctors]);
+
   const activeDoctors = useMemo(() => {
-    return doctors.filter((doc) => {
-      const st = String(doc.status || "").toLowerCase();
-      if (
-        st === "suspended" ||
-        st === "rejected" ||
-        st === "inactive" ||
-        st === "pending"
-      ) {
-        return false;
-      }
-      const v = String(doc.verificationStatus || "").toLowerCase();
-      if (v === "pending" || v === "rejected") return false;
-      return isDoctorVerified(doc) || st === "active";
-    });
-  }, [doctors]);
+  return doctors.filter((doc) => {
+    const st = String(doc.status || "").toLowerCase();
+    const v = String(doc.verificationStatus || "").toLowerCase();
+    if (["suspended", "rejected", "inactive"].includes(st)) return false;
+    if (v === "rejected") return false;
+    return true;
+  });
+}, [doctors]);
 
   const departments = useMemo(() => {
     const set = new Set<string>();
