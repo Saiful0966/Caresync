@@ -83,8 +83,8 @@ const MENU_BY_ROLE: Record<RoleKey, NavItem[]> = {
       icon: ClipboardList,
     },
     {
-      label: "Prescriptions",
-      href: "/dashboard/prescriptions",
+      label: "Patient Transactions",
+      href: "/dashboard/Patient-transactions",
       icon: FileText,
     },
     { label: "Earnings", href: "/dashboard/earnings", icon: Wallet },

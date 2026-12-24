@@ -748,7 +748,7 @@ export default function DoctorEarningsPage() {
               </button>
 
               <Link
-                href="/dashboard/doctor/transactions"
+                href="/dashboard/Patient-transactions"
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:text-blue-700"
               >
                 <span>View All</span>
