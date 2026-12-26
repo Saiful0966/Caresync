@@ -1,6 +1,10 @@
+
+
+
+
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import {
@@ -13,7 +17,10 @@ import {
   RotateCcw,
   SlidersHorizontal,
   CalendarClock,
+  Video,
 } from "lucide-react";
+
+type ConsultationMode = "In-Person" | "Online";
 
 interface DoctorRecord {
   _id: string;
@@ -31,6 +38,8 @@ interface DoctorRecord {
   experienceYears?: number;
   experience?: string | number;
   rating?: number;
+  reviewsCount?: number;
+  availability?: string;
   fee?: number;
   consultationFee?: number;
   verificationStatus?: string;
@@ -43,43 +52,104 @@ interface SlotRecord {
   doctorId?: string;
   doctorEmail?: string;
   fee?: number;
+  mode?: string;
   status?: string;
   date?: string;
+  createdAt?: string;
+}
+
+interface WishlistApiItem {
+  _id?: string;
+  doctorId?: string;
+}
+
+interface DoctorModeSummary {
+  fee: number;
+  availableCount: number;
+}
+
+interface DoctorSlotStats {
+  availableCount: number;
+  modes: ConsultationMode[];
+  byMode: Partial<Record<ConsultationMode, DoctorModeSummary>>;
 }
 
 type SortOption = "top_rated" | "fee_asc" | "fee_desc" | "experience_desc";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+).replace(/\/+$/, "");
 const SAVED_STORAGE_KEY = "caresync_saved_specialists";
+const EMPTY_SAVED_SNAPSHOT = "[]";
+const listeners = new Set<() => void>();
 
-function getDoctorFee(doc: DoctorRecord, slotMinFee?: number): number {
-  if (typeof slotMinFee === "number" && slotMinFee > 0) return slotMinFee;
-  const raw = doc.consultationFee ?? doc.fee ?? 1000;
-  return Number.isFinite(Number(raw)) ? Number(raw) : 1000;
+function notifySavedListeners() {
+  listeners.forEach((listener) => listener());
+}
+
+function subscribeSavedStorage(listener: () => void) {
+  listeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SAVED_STORAGE_KEY) {
+      listener();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function getSavedSnapshot(): string {
+  try {
+    return localStorage.getItem(SAVED_STORAGE_KEY) || EMPTY_SAVED_SNAPSHOT;
+  } catch {
+    return EMPTY_SAVED_SNAPSHOT;
+  }
+}
+
+function getServerSavedSnapshot(): string {
+  return EMPTY_SAVED_SNAPSHOT;
+}
+
+function writeSavedIdsToStorage(ids: string[]) {
+  const unique = Array.from(new Set(ids.map((item) => String(item))));
+  try {
+    localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(unique));
+  } catch {
+    // Ignore storage errors
+  }
+  notifySavedListeners();
+}
+
+function parseSavedIds(snapshot: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(snapshot);
+    return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeMode(raw?: string): ConsultationMode {
+  const val = String(raw || "")
+    .trim()
+    .toLowerCase();
+  if (
+    val.includes("person") ||
+    val.includes("clinic") ||
+    val.includes("offline")
+  ) {
+    return "In-Person";
+  }
+  return "Online";
 }
 
 function getExperienceYears(doc: DoctorRecord): number {
   if (typeof doc.experienceYears === "number") return doc.experienceYears;
   const parsed = parseInt(String(doc.experience ?? "5"), 10);
   return Number.isNaN(parsed) ? 5 : parsed;
-}
-
-function isDoctorVerified(doc: DoctorRecord): boolean {
-  if (doc.verified === true) return true;
-  const v = String(doc.verificationStatus || "").toLowerCase();
-  return v === "approved" || v === "verified";
-}
-
-function readInitialSavedIds(): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(SAVED_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
-  } catch {
-    return [];
-  }
 }
 
 function extractArray(payload: unknown): unknown[] {
@@ -90,24 +160,52 @@ function extractArray(payload: unknown): unknown[] {
     if (Array.isArray(obj.doctors)) return obj.doctors;
     if (Array.isArray(obj.users)) return obj.users;
     if (Array.isArray(obj.slots)) return obj.slots;
+    if (Array.isArray(obj.wishlist)) return obj.wishlist;
   }
   return [];
+}
+
+function getMinFeeForDoctor(
+  doc: DoctorRecord,
+  stats?: DoctorSlotStats
+): number {
+  const modeFees = Object.values(stats?.byMode ?? {})
+    .map((m) => Number(m?.fee))
+    .filter((f) => Number.isFinite(f) && f > 0);
+
+  if (modeFees.length > 0) return Math.min(...modeFees);
+
+  const fallback = Number(doc.consultationFee ?? doc.fee ?? 0);
+  return Number.isFinite(fallback) && fallback > 0 ? fallback : 0;
 }
 
 export default function SpecialistsDirectoryPage() {
   const [doctors, setDoctors] = useState<DoctorRecord[]>([]);
   const [slots, setSlots] = useState<SlotRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [userEmail, setUserEmail] = useState("");
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [selectedModeByDoctor, setSelectedModeByDoctor] = useState<
+    Record<string, ConsultationMode>
+  >({});
 
   const [searchQuery, setSearchQuery] = useState("");
   const [department, setDepartment] = useState("All");
+  const [modeFilter, setModeFilter] = useState<"All" | ConsultationMode>("All");
   const [locationQuery, setLocationQuery] = useState("");
   const [minFee, setMinFee] = useState("");
   const [maxFee, setMaxFee] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("top_rated");
   const [onlySaved, setOnlySaved] = useState(false);
 
-  const [savedIds, setSavedIds] = useState<string[]>(readInitialSavedIds);
+  const savedSnapshot = useSyncExternalStore(
+    subscribeSavedStorage,
+    getSavedSnapshot,
+    getServerSavedSnapshot
+  );
+  const savedIds = useMemo(() => parseSavedIds(savedSnapshot), [savedSnapshot]);
+
+  const [savingDoctorId, setSavingDoctorId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 6;
 
@@ -116,7 +214,26 @@ export default function SpecialistsDirectoryPage() {
 
     async function loadDirectory() {
       try {
-        const [doctorsRes, slotsRes] = await Promise.all([
+        let email = "";
+        try {
+          const sessionRes = await fetch("/api/auth/get-session", {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (sessionRes.ok) {
+            const sessionData = (await sessionRes.json()) as {
+              user?: { email?: string };
+            };
+            email = String(sessionData?.user?.email || "").trim().toLowerCase();
+            if (!controller.signal.aborted) {
+              setUserEmail(email);
+            }
+          }
+        } catch {
+          // ignore session errors
+        }
+
+        const [doctorsRes, slotsRes, wishlistRes] = await Promise.all([
           fetch(`${API_URL}/doctors`, {
             cache: "no-store",
             signal: controller.signal,
@@ -125,6 +242,15 @@ export default function SpecialistsDirectoryPage() {
             cache: "no-store",
             signal: controller.signal,
           }),
+          email
+            ? fetch(
+                `${API_URL}/wishlist?email=${encodeURIComponent(email)}`,
+                {
+                  cache: "no-store",
+                  signal: controller.signal,
+                }
+              ).catch(() => null)
+            : Promise.resolve(null),
         ]);
 
         if (!doctorsRes.ok) throw new Error("Failed to fetch specialists");
@@ -137,9 +263,29 @@ export default function SpecialistsDirectoryPage() {
           slotsList = extractArray(await slotsRes.json()) as SlotRecord[];
         }
 
+        if (slotsList.length === 0) {
+          const schedRes = await fetch(`${API_URL}/doctor-schedules`, {
+            cache: "no-store",
+            signal: controller.signal,
+          }).catch(() => null);
+          if (schedRes && schedRes.ok) {
+            slotsList = extractArray(await schedRes.json()) as SlotRecord[];
+          }
+        }
+
         if (!controller.signal.aborted) {
           setDoctors(doctorsList);
           setSlots(slotsList);
+
+          if (wishlistRes && wishlistRes.ok) {
+            const wishlistItems = extractArray(
+              await wishlistRes.json()
+            ) as WishlistApiItem[];
+            const dbIds = wishlistItems
+              .map((item) => String(item.doctorId || "").trim())
+              .filter(Boolean);
+            writeSavedIdsToStorage(dbIds);
+          }
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
@@ -159,55 +305,107 @@ export default function SpecialistsDirectoryPage() {
     return () => controller.abort();
   }, []);
 
-  const slotStatsByDoctor = useMemo(() => {
-    const map: Record<string, { availableCount: number; minFee?: number }> = {};
-    for (const slot of slots) {
-      const key = String(slot.doctorId || slot.doctorEmail || "").toLowerCase();
-      if (!key) continue;
-      const status = String(slot.status || "").toLowerCase();
-      const isAvailable =
-        status === "available" || status === "approved" || status === "open";
+  const slotStatsByKey = useMemo(() => {
+    const map: Record<string, DoctorSlotStats> = {};
 
-      if (!map[key]) map[key] = { availableCount: 0 };
-      if (isAvailable) {
-        map[key].availableCount += 1;
-        if (typeof slot.fee === "number" && slot.fee > 0) {
-          map[key].minFee =
-            map[key].minFee === undefined
-              ? slot.fee
-              : Math.min(map[key].minFee, slot.fee);
-        }
+    const ensureEntry = (key: string) => {
+      if (!map[key]) {
+        map[key] = { availableCount: 0, modes: [], byMode: {} };
+      }
+      return map[key];
+    };
+
+    for (const slot of slots) {
+      const status = String(slot.status || "").toLowerCase();
+      if (status === "rejected" || status === "cancelled") continue;
+
+      const isAvailable =
+        status === "available" ||
+        status === "approved" ||
+        status === "open" ||
+        status === "pending";
+
+      const mode = normalizeMode(slot.mode);
+      const feeNum = Number(slot.fee);
+      const hasValidFee = Number.isFinite(feeNum) && feeNum > 0;
+
+      const keys = [
+        String(slot.doctorId || "")
+          .trim()
+          .toLowerCase(),
+        String(slot.doctorEmail || "")
+          .trim()
+          .toLowerCase(),
+      ].filter(Boolean);
+
+      for (const key of keys) {
+        const entry = ensureEntry(key);
+        if (isAvailable) entry.availableCount += 1;
+        if (!entry.modes.includes(mode)) entry.modes.push(mode);
+
+        const prevMode = entry.byMode[mode];
+        entry.byMode[mode] = {
+          fee: hasValidFee
+            ? prevMode?.fee
+              ? Math.min(prevMode.fee, feeNum)
+              : feeNum
+            : (prevMode?.fee ?? 0),
+          availableCount:
+            (prevMode?.availableCount ?? 0) + (isAvailable ? 1 : 0),
+        };
       }
     }
+
     return map;
   }, [slots]);
 
-  // const activeDoctors = useMemo(() => {
-  //   return doctors.filter((doc) => {
-  //     const st = String(doc.status || "").toLowerCase();
-  //     if (
-  //       st === "suspended" ||
-  //       st === "rejected" ||
-  //       st === "inactive" ||
-  //       st === "pending"
-  //     ) {
-  //       return false;
-  //     }
-  //     const v = String(doc.verificationStatus || "").toLowerCase();
-  //     if (v === "pending" || v === "rejected") return false;
-  //     return isDoctorVerified(doc) || st === "active";
-  //   });
-  // }, [doctors]);
+  const getDoctorSlotStats = (doc: DoctorRecord): DoctorSlotStats | undefined => {
+    const byId = slotStatsByKey[String(doc._id || "").trim().toLowerCase()];
+    const byEmail =
+      slotStatsByKey[String(doc.email || "").trim().toLowerCase()];
+    if (!byId && !byEmail) return undefined;
+    if (byId && !byEmail) return byId;
+    if (!byId && byEmail) return byEmail;
+
+    const mergedByMode: Partial<Record<ConsultationMode, DoctorModeSummary>> = {};
+    for (const mode of ["Online", "In-Person"] as ConsultationMode[]) {
+      const m1 = byId?.byMode[mode];
+      const m2 = byEmail?.byMode[mode];
+      if (m1 || m2) {
+        const fees = [m1?.fee, m2?.fee].filter(
+          (f): f is number => typeof f === "number" && f > 0
+        );
+        mergedByMode[mode] = {
+          fee: fees.length > 0 ? Math.min(...fees) : 0,
+          availableCount: Math.max(
+            m1?.availableCount ?? 0,
+            m2?.availableCount ?? 0
+          ),
+        };
+      }
+    }
+
+    return {
+      availableCount: Math.max(
+        byId?.availableCount ?? 0,
+        byEmail?.availableCount ?? 0
+      ),
+      modes: Array.from(
+        new Set([...(byId?.modes ?? []), ...(byEmail?.modes ?? [])])
+      ),
+      byMode: mergedByMode,
+    };
+  };
 
   const activeDoctors = useMemo(() => {
-  return doctors.filter((doc) => {
-    const st = String(doc.status || "").toLowerCase();
-    const v = String(doc.verificationStatus || "").toLowerCase();
-    if (["suspended", "rejected", "inactive"].includes(st)) return false;
-    if (v === "rejected") return false;
-    return true;
-  });
-}, [doctors]);
+    return doctors.filter((doc) => {
+      const st = String(doc.status || "").toLowerCase();
+      const v = String(doc.verificationStatus || "").toLowerCase();
+      if (["suspended", "rejected", "inactive"].includes(st)) return false;
+      if (v === "rejected") return false;
+      return true;
+    });
+  }, [doctors]);
 
   const departments = useMemo(() => {
     const set = new Set<string>();
@@ -228,13 +426,14 @@ export default function SpecialistsDirectoryPage() {
       const dept = doc.department || doc.specialization || doc.specialty || "";
       const clinic = doc.clinic || doc.hospital || "CareSync Telehealth Hub";
       const city = doc.city || doc.location || "Dhaka";
-      const stats =
-        slotStatsByDoctor[String(doc._id).toLowerCase()] ||
-        slotStatsByDoctor[String(doc.email || "").toLowerCase()];
-      const fee = getDoctorFee(doc, stats?.minFee);
+      const stats = getDoctorSlotStats(doc);
+      const fee = getMinFeeForDoctor(doc, stats);
 
       if (onlySaved && !savedIds.includes(doc._id)) return false;
       if (department !== "All" && dept !== department) return false;
+      if (modeFilter !== "All" && !(stats?.modes ?? []).includes(modeFilter)) {
+        return false;
+      }
       if (loc && !city.toLowerCase().includes(loc)) return false;
       if (min !== null && !Number.isNaN(min) && fee < min) return false;
       if (max !== null && !Number.isNaN(max) && fee > max) return false;
@@ -249,14 +448,8 @@ export default function SpecialistsDirectoryPage() {
     });
 
     return [...list].sort((a, b) => {
-      const statsA =
-        slotStatsByDoctor[String(a._id).toLowerCase()] ||
-        slotStatsByDoctor[String(a.email || "").toLowerCase()];
-      const statsB =
-        slotStatsByDoctor[String(b._id).toLowerCase()] ||
-        slotStatsByDoctor[String(b.email || "").toLowerCase()];
-      const feeA = getDoctorFee(a, statsA?.minFee);
-      const feeB = getDoctorFee(b, statsB?.minFee);
+      const feeA = getMinFeeForDoctor(a, getDoctorSlotStats(a));
+      const feeB = getMinFeeForDoctor(b, getDoctorSlotStats(b));
 
       if (sortBy === "fee_asc") return feeA - feeB;
       if (sortBy === "fee_desc") return feeB - feeA;
@@ -268,45 +461,79 @@ export default function SpecialistsDirectoryPage() {
   }, [
     activeDoctors,
     searchQuery,
+    department,
+    modeFilter,
     locationQuery,
     minFee,
     maxFee,
-    department,
     onlySaved,
     savedIds,
     sortBy,
-    slotStatsByDoctor,
+    slotStatsByKey,
   ]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredSpecialists.length / pageSize));
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredSpecialists.length / pageSize)
+  );
   const safePage = Math.min(page, totalPages);
   const paginatedSpecialists = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredSpecialists.slice(start, start + pageSize);
   }, [filteredSpecialists, safePage]);
 
-  const toggleSave = (doctorId: string) => {
+  const toggleSave = async (doc: DoctorRecord) => {
+    const doctorId = doc._id;
+    if (!doctorId || savingDoctorId === doctorId) return;
+
     const exists = savedIds.includes(doctorId);
     const next = exists
       ? savedIds.filter((id) => id !== doctorId)
       : [...savedIds, doctorId];
 
-    setSavedIds(next);
-    try {
-      localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage errors
+    setSavingDoctorId(doctorId);
+    writeSavedIdsToStorage(next);
+
+    if (userEmail) {
+      try {
+        const dept =
+          doc.department || doc.specialization || doc.specialty || "Specialist";
+        const city = doc.city || doc.location || "Dhaka, Bangladesh";
+        const res = await fetch(`${API_URL}/wishlist`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userEmail,
+            email: userEmail,
+            doctorId,
+            doctorName: doc.name || "Doctor",
+            specialization: dept,
+            rating: doc.rating ?? 4.8,
+            reviewsCount: doc.reviewsCount ?? 0,
+            availability: doc.availability || "Available Today",
+            location: city,
+            doctorImage: doc.image || "",
+          }),
+        });
+        if (!res.ok) throw new Error("Failed to sync wishlist");
+      } catch {
+        toast.error("Saved locally, but could not sync with server.", {
+          id: `bookmark-sync-${doctorId}`,
+        });
+      }
     }
 
     toast.success(
       exists ? "Removed from saved specialists." : "Saved specialist.",
       { id: `bookmark-${doctorId}` }
     );
+    setSavingDoctorId(null);
   };
 
   const resetFilters = () => {
     setSearchQuery("");
     setDepartment("All");
+    setModeFilter("All");
     setLocationQuery("");
     setMinFee("");
     setMaxFee("");
@@ -326,14 +553,14 @@ export default function SpecialistsDirectoryPage() {
           Find Medical Specialists
         </h1>
         <p className="text-sm text-slate-500">
-          Filter verified doctors by department, location, and consultation fee
-          with live slot booking.
+          Filter verified doctors by department, location, mode, and consultation
+          fee with live slot booking.
         </p>
       </section>
 
       <section className="mt-6 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs sm:p-5">
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-3">
             <label className="mb-1 block text-xs font-semibold text-slate-600">
               Search Specialist / Clinic
             </label>
@@ -352,7 +579,7 @@ export default function SpecialistsDirectoryPage() {
             </div>
           </div>
 
-          <div className="lg:col-span-3">
+          <div className="lg:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-600">
               Department
             </label>
@@ -369,6 +596,24 @@ export default function SpecialistsDirectoryPage() {
                   {dept === "All" ? "All Departments" : dept}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-xs font-semibold text-slate-600">
+              Mode
+            </label>
+            <select
+              value={modeFilter}
+              onChange={(e) => {
+                setModeFilter(e.target.value as "All" | ConsultationMode);
+                setPage(1);
+              }}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-[#2563EB]"
+            >
+              <option value="All">All Modes</option>
+              <option value="Online">Online</option>
+              <option value="In-Person">In-Person</option>
             </select>
           </div>
 
@@ -431,7 +676,7 @@ export default function SpecialistsDirectoryPage() {
               type="button"
               onClick={resetFilters}
               title="Reset filters"
-              className="flex h-[38px] w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              className="flex h-[38px] w-full cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
             >
               <RotateCcw className="h-4 w-4" />
             </button>
@@ -445,7 +690,7 @@ export default function SpecialistsDirectoryPage() {
               setOnlySaved((prev) => !prev);
               setPage(1);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold ${
               onlySaved
                 ? "bg-blue-50 text-[#2563EB] ring-1 ring-blue-200"
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200"
@@ -508,7 +753,7 @@ export default function SpecialistsDirectoryPage() {
           <button
             type="button"
             onClick={resetFilters}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 cursor-pointer"
+            className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
           >
             <RotateCcw className="h-4 w-4" />
             Reset Filters
@@ -524,11 +769,17 @@ export default function SpecialistsDirectoryPage() {
             const city = doc.city || doc.location || "Dhaka";
             const exp = getExperienceYears(doc);
             const rating = Number(doc.rating ?? 4.9).toFixed(1);
-            const stats =
-              slotStatsByDoctor[String(doc._id).toLowerCase()] ||
-              slotStatsByDoctor[String(doc.email || "").toLowerCase()];
-            const fee = getDoctorFee(doc, stats?.minFee);
+            const stats = getDoctorSlotStats(doc);
             const isSaved = savedIds.includes(doc._id);
+            const imgBroken = Boolean(brokenImages[doc._id]);
+
+            const modes = stats?.modes ?? [];
+            const fallbackFee = Number(doc.consultationFee ?? doc.fee ?? 0);
+            const activeMode =
+              selectedModeByDoctor[doc._id] &&
+              modes.includes(selectedModeByDoctor[doc._id])
+                ? selectedModeByDoctor[doc._id]
+                : (modes[0] ?? "Online");
 
             return (
               <article
@@ -536,10 +787,13 @@ export default function SpecialistsDirectoryPage() {
                 className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xs transition hover:-translate-y-0.5 hover:shadow-md"
               >
                 <div className="relative h-52 w-full overflow-hidden bg-slate-100">
-                  {doc.image ? (
+                  {doc.image && !imgBroken ? (
                     <img
                       src={doc.image}
                       alt={doc.name || "Specialist"}
+                      onError={() =>
+                        setBrokenImages((prev) => ({ ...prev, [doc._id]: true }))
+                      }
                       className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.02]"
                     />
                   ) : (
@@ -560,9 +814,10 @@ export default function SpecialistsDirectoryPage() {
 
                   <button
                     type="button"
-                    onClick={() => toggleSave(doc._id)}
+                    disabled={savingDoctorId === doc._id}
+                    onClick={() => void toggleSave(doc)}
                     aria-label={isSaved ? "Remove bookmark" : "Save specialist"}
-                    className={`absolute top-3 right-3 rounded-full p-2 shadow-2xs transition cursor-pointer ${
+                    className={`absolute top-3 right-3 cursor-pointer rounded-full p-2 shadow-2xs transition disabled:opacity-60 ${
                       isSaved
                         ? "bg-[#2563EB] text-white"
                         : "bg-white/95 text-slate-600 hover:text-[#2563EB]"
@@ -610,19 +865,57 @@ export default function SpecialistsDirectoryPage() {
                     </div>
                   </div>
 
-                  <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
-                    <div>
-                      <p className="text-[11px] text-slate-400">
-                        Consultation Fee
-                      </p>
-                      <p className="text-base font-bold text-slate-900">
-                        ৳{fee.toLocaleString("en-US")}
-                      </p>
+                  <div className="mt-5 flex items-end justify-between gap-3 border-t border-slate-100 pt-4">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {modes.length > 0 ? (
+                        modes.map((mode) => {
+                          const modeFee = stats?.byMode[mode]?.fee || fallbackFee;
+                          const isSelected = activeMode === mode;
+
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() =>
+                                setSelectedModeByDoctor((prev) => ({
+                                  ...prev,
+                                  [doc._id]: mode,
+                                }))
+                              }
+                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                                isSelected
+                                  ? "border-teal-700 bg-teal-50 text-teal-800 ring-1 ring-teal-700/20"
+                                  : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
+                              }`}
+                            >
+                              {mode === "Online" ? (
+                                <Video className="h-3.5 w-3.5 text-teal-700" />
+                              ) : (
+                                <Building2 className="h-3.5 w-3.5 text-slate-600" />
+                              )}
+                              <span>{mode}</span>
+                              {modeFee > 0 && (
+                                <span className="font-bold text-slate-900">
+                                  · ৳{modeFee.toLocaleString("en-US")}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <span className="text-sm font-bold text-slate-900">
+                          {fallbackFee > 0
+                            ? `৳${fallbackFee.toLocaleString("en-US")}`
+                            : "Fee on request"}
+                        </span>
+                      )}
                     </div>
 
                     <Link
-                      href={`/specialists/${doc._id}`}
-                      className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-700"
+                      href={`/specialists/${doc._id}?mode=${encodeURIComponent(
+                        activeMode.toLowerCase()
+                      )}`}
+                      className="shrink-0 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-700"
                     >
                       View &amp; Book
                     </Link>
@@ -640,7 +933,7 @@ export default function SpecialistsDirectoryPage() {
             type="button"
             disabled={safePage <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             Previous
           </button>
@@ -652,7 +945,7 @@ export default function SpecialistsDirectoryPage() {
                 key={pNum}
                 type="button"
                 onClick={() => setPage(pNum)}
-                className={`h-9 w-9 rounded-xl text-xs font-semibold cursor-pointer ${
+                className={`h-9 w-9 cursor-pointer rounded-xl text-xs font-semibold ${
                   safePage === pNum
                     ? "bg-[#2563EB] text-white"
                     : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -667,7 +960,7 @@ export default function SpecialistsDirectoryPage() {
             type="button"
             disabled={safePage >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             Next
           </button>
