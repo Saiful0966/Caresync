@@ -4302,6 +4302,8 @@ interface DoctorRecord {
   satisfactionRate?: number;
   fee?: number;
   consultationFee?: number;
+  onlineFee?: number;
+  inClinicFee?: number;
   bio?: string;
   specialties?: string[] | string | null;
   education?: string[] | string | null;
@@ -4681,11 +4683,15 @@ function SpecialistDetailsContent() {
   const isRestrictedRole = role === "admin" || role === "doctor";
   const canBook = !sessionLoading && Boolean(currentUser) && !isRestrictedRole;
 
-  const doctorFeeRaw = doctor?.consultationFee ?? doctor?.fee;
-  const doctorFee =
-    typeof doctorFeeRaw === "number" && Number.isFinite(doctorFeeRaw)
-      ? doctorFeeRaw
+  const getDoctorFeeForMode = (mode: ConsultationMode): number | null => {
+    const candidate =
+      mode === "In-Person"
+        ? (doctor?.inClinicFee ?? doctor?.consultationFee ?? doctor?.fee)
+        : (doctor?.onlineFee ?? doctor?.consultationFee ?? doctor?.fee);
+    return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0
+      ? candidate
       : null;
+  };
 
   const visibleSlots = useMemo(() => {
     return slots.filter((s) => {
@@ -4738,14 +4744,16 @@ function SpecialistDetailsContent() {
     ? getSlotTimeWindow(activeSlot.slot)
     : advanceTime;
 
+  const doctorFeeForMode = getDoctorFeeForMode(effectiveMode);
+
   const selectedFee: number | null = useMemo(() => {
     if (activeSlot) {
       const slotFee = Number(activeSlot.slot.fee);
       if (Number.isFinite(slotFee) && slotFee > 0) return slotFee;
-      return doctorFee;
+      return doctorFeeForMode;
     }
-    return doctorFee;
-  }, [activeSlot, doctorFee]);
+    return doctorFeeForMode;
+  }, [activeSlot, doctorFeeForMode]);
 
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -4775,6 +4783,7 @@ function SpecialistDetailsContent() {
 
     setSubmitting(true);
     setBookedConfirm(null);
+    let redirecting = false;
     try {
       const payload = {
         doctorId: doctor._id || doctor.id || doctorId,
@@ -4810,31 +4819,62 @@ function SpecialistDetailsContent() {
         return;
       }
 
-      setBookedAppointments((prev) => [
-        ...prev,
-        {
-          doctorId: String(payload.doctorId),
-          doctorEmail: payload.doctorEmail,
-          slotId: activeSlot?.key,
-          date: effectiveDate,
-          time: effectiveTime,
-          mode: effectiveMode,
-          status: "pending",
-        },
-      ]);
+      const created = (await res.json().catch(() => null)) as {
+        _id?: string;
+      } | null;
+      const appointmentId = String(created?._id || "").trim();
 
-      const feeLabel =
-        selectedFee !== null
-          ? ` — ৳${selectedFee.toLocaleString("en-US")}`
-          : "";
-      setBookedConfirm(
-        `Booked: ${effectiveDate} · ${effectiveTime} (${effectiveMode})${feeLabel}`
-      );
-      toast.success("Appointment booked!");
+      if (!appointmentId) {
+        toast.error("Appointment could not be created. Please try again.");
+        return;
+      }
+
+      const checkoutRes = await fetch("/api/checkout_sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ appointmentId }),
+      });
+
+      const checkoutData = (await checkoutRes
+        .json()
+        .catch(() => null)) as {
+        url?: string;
+        error?: string;
+      } | null;
+
+      if (!checkoutRes.ok || !checkoutData?.url) {
+        // Release the unpaid appointment and slot so the patient can retry immediately
+        await fetch(`${API_URL}/appointments/${appointmentId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ status: "cancelled" }),
+        }).catch(() => null);
+
+        if (payload.slotId) {
+          await fetch(`${API_URL}/slots/${payload.slotId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ status: "available" }),
+          }).catch(() => null);
+        }
+
+        toast.error(
+          checkoutData?.error ||
+            "Could not start Stripe checkout. Please try again."
+        );
+        return;
+      }
+
+      redirecting = true;
+      window.location.href = checkoutData.url;
     } catch {
-      toast.error("Network error while booking appointment.");
+      toast.error("Network error while starting payment. Please try again.");
     } finally {
-      setSubmitting(false);
+      if (!redirecting) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -5108,7 +5148,9 @@ function SpecialistDetailsContent() {
                       const booked = isSlotBooked(slot, baseKey);
                       const selected = !booked && activeSlot?.key === baseKey;
                       const mode = normalizeMode(slot.mode);
-                      const slotFee = Number(slot.fee ?? doctorFee ?? 0);
+                      const slotFee = Number(
+                        slot.fee ?? getDoctorFeeForMode(mode) ?? 0
+                      );
                       const dateStr = getSlotDate(slot);
                       const timeStr = getSlotTimeWindow(slot);
 
@@ -5291,13 +5333,13 @@ function SpecialistDetailsContent() {
                 className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-teal-600 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting
-                  ? "Securing Slot..."
+                  ? "Redirecting to Stripe..."
                   : isRestrictedRole
                     ? "Booking Disabled for Staff"
                     : canBook
-                      ? activeSlot
-                        ? "Confirm & Reserve Slot"
-                        : `Book Advance (${effectiveDate})`
+                      ? selectedFee !== null && selectedFee > 0
+                        ? `Pay ৳${selectedFee.toLocaleString("en-US")} with Stripe`
+                        : "Pay with Stripe"
                       : "Sign in as Patient to Book"}
               </button>
 
