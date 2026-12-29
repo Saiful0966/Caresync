@@ -79,7 +79,7 @@ const DEPARTMENTS: DepartmentItem[] = [
 
 export default function DepartmentSpecialty() {
   return (
-    <section
+    <section id="DepartmentSpecialty"
       aria-labelledby="department-specialty-heading"
       className="w-full bg-white py-10"
     >

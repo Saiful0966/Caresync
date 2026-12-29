@@ -39,7 +39,7 @@ const STEPS: StepItem[] = [
 
 export default function HowCareSyncWorks() {
   return (
-    <section
+    <section id="HowCareSyncWorks"
       aria-labelledby="how-caresync-works-heading"
       className="w-full bg-white py-10"
     >

@@ -51,8 +51,9 @@ const API_URL = (
 const NAV_LINKS = [
   { label: "Home", href: "/" },
   { label: "Find Specialists", href: "/specialists" },
-  { label: "Clinics & Departments", href: "/departments" },
-  { label: "How It Works", href: "/how-it-works" },
+  { label: "Clinics & Departments", href: "/#DepartmentSpecialty" },
+  // { label: "How It Works", href: "/how-it-works" },
+  { label: "How It Works", href: "/#HowCareSyncWorks" },
   { label: "AI Health Assistant", href: "/ai-assistant", isAi: true },
 ];
 
