@@ -3,6 +3,7 @@ import HeroBanner from "@/components/HeroBanner";
 import TrustMetrics from "@/components/TrustMetrics";
 import DepartmentSpecialty from "@/components/DepartmentSpecialty";
 import HowCareSyncWorks from "@/components/HowCareSyncWorks";
+import FeaturedSpecialistsSection from "@/components/FeaturedSpecialistsSection";
 
 export default function HomePage() {
   return (
@@ -10,6 +11,7 @@ export default function HomePage() {
       <HeroBanner />
       <TrustMetrics/>
       <DepartmentSpecialty />
+      <FeaturedSpecialistsSection />
       <HowCareSyncWorks />
     </main>
   );
