@@ -79,7 +79,7 @@ interface DoctorSlotStats {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
 const SAVED_STORAGE_KEY = "caresync_saved_specialists";
 const EMPTY_SAVED_SNAPSHOT = "[]";
@@ -469,9 +469,16 @@ export default function FeaturedSpecialistsSection() {
         const docName = doc.name || doc.fullName || "Doctor";
         const docImage = doc.image || doc.avatarUrl || "";
         const token = await getTokenFromClient();
-      await fetch(`${API_URL}/wishlist`, {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+
+        await fetch(`${API_URL}/wishlist`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({
             userEmail,
             email: userEmail,

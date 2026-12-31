@@ -1,5 +1,4 @@
 
-
 "use client";
 
 import React, {
@@ -61,6 +60,7 @@ interface ApiAppointment {
   doctorSpecialty?: string;
   clinicName?: string;
   location?: string;
+  createdAt?: string;
 }
 
 type AppointmentStatus =
@@ -90,12 +90,9 @@ const STATUS_OPTIONS: AppointmentStatus[] = [
   "Rejected",
 ];
 
-const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || ""
-).replace(/\/+$/, "");
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
 const PAGE_SIZE = 6;
 
-// JWT Bearer token & cookie 
 async function verifyApi(
   path: string,
   init: RequestInit = {}
@@ -109,7 +106,6 @@ async function verifyApi(
     headers.set("Content-Type", "application/json");
   }
 
-  // Client helper token 
   const rawToken = await getTokenFromClient();
   const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
   if (token && !headers.has("Authorization")) {
@@ -155,13 +151,23 @@ function normalizeStatus(status?: string): AppointmentStatus {
   const s = String(status || "Pending")
     .trim()
     .toLowerCase();
-  if (s === "approved") return "Approved";
+  if (s === "approved" || s === "confirmed" || s === "scheduled") {
+    return "Approved";
+  }
   if (s === "in consultation" || s === "in_consultation") {
     return "In Consultation";
   }
-  if (s === "completed") return "Completed";
-  if (s === "rejected" || s === "cancelled") return "Rejected";
+  if (s === "completed" || s === "paid" || s === "succeeded") {
+    return "Completed";
+  }
+  if (s === "rejected" || s === "cancelled" || s === "failed") {
+    return "Rejected";
+  }
   return "Pending";
+}
+
+function toBackendStatus(status: AppointmentStatus): string {
+  return status.toLowerCase();
 }
 
 function statusSelectClass(status: AppointmentStatus): string {
@@ -198,28 +204,56 @@ function formatFee(fee?: number | string): string {
   return String(fee);
 }
 
-// Patients & appointments ekshathe load kore  patient rows 
+function compareAppointmentsDesc(a: ApiAppointment, b: ApiAppointment): number {
+  const dateCmp = String(b.date || "").localeCompare(String(a.date || ""));
+  if (dateCmp !== 0) return dateCmp;
+  const createdCmp = String(b.createdAt || "").localeCompare(
+    String(a.createdAt || "")
+  );
+  if (createdCmp !== 0) return createdCmp;
+  return String(b._id || "").localeCompare(String(a._id || ""));
+}
+
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    if (data && typeof data === "object" && "message" in data) {
+      return String(data.message || fallback);
+    }
+  } catch {
+    // ignore non-JSON body
+  }
+  return `${fallback} (${res.status})`;
+}
+
 async function loadPatientsAndAppointments(signal?: AbortSignal) {
   const [usersRes, apptRes] = await Promise.all([
     verifyApi("/user?role=patient", { signal }),
     verifyApi("/appointments", { signal }),
   ]);
 
-  const rawUsers = usersRes.ok
-    ? (extractArray(await usersRes.json()) as ApiUser[])
-    : [];
+  if (!usersRes.ok) {
+    const msg = await readErrorMessage(usersRes, "Failed to load patients");
+    throw new Error(msg);
+  }
+
+  const rawUsers = extractArray(await usersRes.json()) as ApiUser[];
   const rawAppts = apptRes.ok
     ? (extractArray(await apptRes.json()) as ApiAppointment[])
     : [];
 
+  const sortedAppts = [...rawAppts].sort(compareAppointmentsDesc);
+
   const apptCountByEmail = new Map<string, number>();
   const latestApptByEmail = new Map<string, ApiAppointment>();
 
-  for (const appt of rawAppts) {
+  for (const appt of sortedAppts) {
     const key = String(appt.patientEmail || "").toLowerCase().trim();
     if (!key) continue;
     apptCountByEmail.set(key, (apptCountByEmail.get(key) || 0) + 1);
-    latestApptByEmail.set(key, appt);
+    if (!latestApptByEmail.has(key)) {
+      latestApptByEmail.set(key, appt);
+    }
   }
 
   const mapped: PatientRow[] = rawUsers
@@ -249,7 +283,7 @@ async function loadPatientsAndAppointments(signal?: AbortSignal) {
       };
     });
 
-  return { mapped, rawAppts };
+  return { mapped, rawAppts: sortedAppts };
 }
 
 export default function ManagePatientsPage() {
@@ -260,6 +294,7 @@ export default function ManagePatientsPage() {
   const [appointments, setAppointments] = useState<ApiAppointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -280,8 +315,10 @@ export default function ManagePatientsPage() {
       const { mapped, rawAppts } = await loadPatientsAndAppointments();
       setAppointments(rawAppts);
       setPatients(mapped);
-    } catch {
-      toast.error("Failed to load patients from API.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to load patients from API."
+      );
     } finally {
       setLoading(false);
     }
@@ -299,7 +336,13 @@ export default function ManagePatientsPage() {
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        if (active) toast.error("Failed to load patients from API.");
+        if (active) {
+          toast.error(
+            err instanceof Error
+              ? err.message
+              : "Failed to load patients from API."
+          );
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -311,7 +354,6 @@ export default function ManagePatientsPage() {
     };
   }, []);
 
-  // patients appointments & doctor details modal load kore 
   const handleOpenViewModal = async (patient: PatientRow) => {
     setViewingPatient(patient);
     setLoadingDetails(true);
@@ -327,7 +369,9 @@ export default function ManagePatientsPage() {
         `/appointments?patientEmail=${encodeURIComponent(patient.email)}`
       );
       if (res.ok) {
-        const list = extractArray(await res.json()) as ApiAppointment[];
+        const list = (extractArray(await res.json()) as ApiAppointment[]).sort(
+          compareAppointmentsDesc
+        );
         const exact = list.filter(
           (a) =>
             !a.patientEmail ||
@@ -385,7 +429,6 @@ export default function ManagePatientsPage() {
     return filteredPatients.slice(start, start + PAGE_SIZE);
   }, [filteredPatients, safePage]);
 
-  // last appointment- status PATCH kore 
   const handleStatusChange = async (
     patient: PatientRow,
     nextStatus: AppointmentStatus
@@ -407,11 +450,14 @@ export default function ManagePatientsPage() {
         `/appointments/${encodeURIComponent(targetApptId)}`,
         {
           method: "PATCH",
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify({ status: toBackendStatus(nextStatus) }),
         }
       );
 
-      if (!res.ok) throw new Error("Status update failed");
+      if (!res.ok) {
+        const msg = await readErrorMessage(res, "Status update failed");
+        throw new Error(msg);
+      }
 
       setAppointments((prev) =>
         prev.map((a) =>
@@ -432,25 +478,45 @@ export default function ManagePatientsPage() {
         )
       );
       toast.success(`Status updated to ${nextStatus}.`);
-    } catch {
-      toast.error("Failed to update appointment status.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Failed to update appointment status."
+      );
     } finally {
       setUpdatingId(null);
     }
   };
 
-  // Patient user DELETE 
   const handleDeletePatient = async (patient: PatientRow) => {
+    setDeletingId(patient.id);
     try {
       const res = await verifyApi(`/user/${encodeURIComponent(patient.id)}`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error("Delete failed");
+      if (!res.ok) {
+        const msg = await readErrorMessage(res, "Delete failed");
+        throw new Error(msg);
+      }
+      const emailKey = patient.email.toLowerCase().trim();
       setPatients((prev) => prev.filter((p) => p.id !== patient.id));
+      setAppointments((prev) =>
+        prev.filter(
+          (a) => String(a.patientEmail || "").toLowerCase().trim() !== emailKey
+        )
+      );
+      if (viewingPatient?.id === patient.id) {
+        setViewingPatient(null);
+        setPatientAppointments([]);
+      }
       toast.success("Patient deleted.");
-      void refreshData();
-    } catch {
-      toast.error("Failed to delete patient.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to delete patient."
+      );
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -479,11 +545,22 @@ export default function ManagePatientsPage() {
           </div>
         </div>
 
-        <div className="rounded-2xl bg-white px-5 py-3 text-slate-900 shadow-xs">
-          <p className="text-xs font-medium text-slate-500">Total Patients</p>
-          <p className="text-2xl font-extrabold">
-            {loading ? "—" : stats.totalPatients.toLocaleString("en-US")}
-          </p>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void refreshData()}
+            disabled={loading}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-white/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-60"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Refresh
+          </button>
+          <div className="rounded-2xl bg-white px-5 py-3 text-slate-900 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Total Patients</p>
+            <p className="text-2xl font-extrabold">
+              {loading ? "—" : stats.totalPatients.toLocaleString("en-US")}
+            </p>
+          </div>
         </div>
       </section>
 
@@ -646,7 +723,10 @@ export default function ManagePatientsPage() {
                       <select
                         aria-label={`Change status for ${patient.name}`}
                         value={patient.status}
-                        disabled={updatingId === patient.id}
+                        disabled={
+                          updatingId === patient.id ||
+                          !patient.latestAppointmentId
+                        }
                         onChange={(e) =>
                           void handleStatusChange(
                             patient,
@@ -680,8 +760,9 @@ export default function ManagePatientsPage() {
                         </button>
                         <button
                           type="button"
+                          disabled={deletingId === patient.id}
                           onClick={() => void handleDeletePatient(patient)}
-                          className="cursor-pointer rounded-lg bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
+                          className="cursor-pointer rounded-lg bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 disabled:opacity-50"
                           title="Delete"
                         >
                           <Trash2 className="h-4 w-4" />
