@@ -1,8 +1,11 @@
+
+
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import toast from "react-hot-toast";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 import {
   Calendar,
   Eye,
@@ -14,8 +17,23 @@ import {
 } from "lucide-react";
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+// JWT token  Authorization header 
+async function getAuthHeaders(includeJson = false): Promise<HeadersInit> {
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  const headers: Record<string, string> = {};
+
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 interface WishlistItem {
   _id?: string;
@@ -68,6 +86,7 @@ async function fetchWishlistData(signal: AbortSignal): Promise<{
   try {
     const sessionRes = await fetch("/api/auth/get-session", {
       cache: "no-store",
+      credentials: "include",
       signal,
     });
     if (sessionRes.ok) {
@@ -80,8 +99,11 @@ async function fetchWishlistData(signal: AbortSignal): Promise<{
     // ignore session errors
   }
 
+  const headers = await getAuthHeaders();
   const query = email ? `?email=${encodeURIComponent(email)}` : "";
   const res = await fetch(`${API_URL}/wishlist${query}`, {
+    headers,
+    credentials: "include",
     cache: "no-store",
     signal,
   });
@@ -143,10 +165,13 @@ export default function WishlistPage() {
 
     setRemovingId(itemId);
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch(
         `${API_URL}/wishlist/${encodeURIComponent(itemId)}`,
         {
           method: "DELETE",
+          headers,
+          credentials: "include",
         }
       );
       if (!res.ok) throw new Error("Remove failed");
@@ -167,23 +192,35 @@ export default function WishlistPage() {
     setClearingAll(true);
 
     try {
+      const headers = await getAuthHeaders();
       const query = userEmail
         ? `?email=${encodeURIComponent(userEmail)}`
         : "";
       const bulkRes = await fetch(`${API_URL}/wishlist${query}`, {
         method: "DELETE",
+        headers,
+        credentials: "include",
       });
 
       if (!bulkRes.ok) {
-        await Promise.all(
-          items.map((item) => {
+        const results = await Promise.all(
+          items.map(async (item) => {
             const id = String(item._id || item.id || "");
-            if (!id) return Promise.resolve();
-            return fetch(`${API_URL}/wishlist/${encodeURIComponent(id)}`, {
-              method: "DELETE",
-            });
+            if (!id) return true;
+            const res = await fetch(
+              `${API_URL}/wishlist/${encodeURIComponent(id)}`,
+              {
+                method: "DELETE",
+                headers,
+                credentials: "include",
+              }
+            );
+            return res.ok;
           })
         );
+        if (results.some((ok) => !ok)) {
+          throw new Error("Clear all failed");
+        }
       }
 
       setItems([]);

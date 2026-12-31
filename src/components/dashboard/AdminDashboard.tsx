@@ -1,3 +1,5 @@
+
+
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -15,6 +17,7 @@ import {
   Check,
   X,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 type RangeKey = "last_30_days" | "this_month" | "all_time";
 type Period = "weekly" | "monthly" | "yearly";
@@ -45,8 +48,37 @@ interface ChartPoint {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+// JWT Bearer token & cookie  authenticated API request wrapper
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  // Client helper  token 
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 function formatBdt(amount: number) {
   return `৳${Number(amount || 0).toLocaleString("en-US")}`;
@@ -90,7 +122,12 @@ function normalizeStatus(raw: unknown): TxStatus {
   const s = String(raw || "")
     .trim()
     .toLowerCase();
-  if (s === "pending" || s === "unpaid" || s === "failed" || s === "cancelled") {
+  if (
+    s === "pending" ||
+    s === "unpaid" ||
+    s === "failed" ||
+    s === "cancelled"
+  ) {
     return "Pending";
   }
   return "Paid";
@@ -189,30 +226,20 @@ export default function AdminDashboardPage() {
           txRes,
           schedulesRes,
         ] = await Promise.all([
-          fetch(`${API_URL}/users`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }).catch(() => null),
-          fetch(`${API_URL}/doctors`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }).catch(() => null),
-          fetch(`${API_URL}/patients`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }).catch(() => null),
-          fetch(`${API_URL}/appointments`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }).catch(() => null),
-          fetch(`${API_URL}/transactions`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }).catch(() => null),
-          fetch(`${API_URL}/doctor-schedules`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }).catch(() => null),
+          verifyApi("/users", { signal: controller.signal }).catch(() => null),
+          verifyApi("/doctors", { signal: controller.signal }).catch(() => null),
+          verifyApi("/patients", { signal: controller.signal }).catch(
+            () => null
+          ),
+          verifyApi("/appointments", { signal: controller.signal }).catch(
+            () => null
+          ),
+          verifyApi("/transactions", { signal: controller.signal }).catch(
+            () => null
+          ),
+          verifyApi("/doctor-schedules", { signal: controller.signal }).catch(
+            () => null
+          ),
         ]);
 
         if (!active || controller.signal.aborted) return;
@@ -383,20 +410,17 @@ export default function AdminDashboardPage() {
     };
   }, [range]);
 
+  // Doctor schedule verification decision PATCH
   const handleScheduleDecision = async (
     scheduleId: string,
     decision: "verified" | "rejected"
   ) => {
     setActionBusyId(scheduleId);
     try {
-      await fetch(
-        `${API_URL}/doctor-schedules/${encodeURIComponent(scheduleId)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ verificationStatus: decision, status: decision }),
-        }
-      ).catch(() => null);
+      await verifyApi(`/doctor-schedules/${encodeURIComponent(scheduleId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ verificationStatus: decision, status: decision }),
+      }).catch(() => null);
 
       const nextLabel = decision === "verified" ? "Verified" : "Rejected";
       setScheduleRows((prev) =>

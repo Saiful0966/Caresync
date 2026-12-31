@@ -15,6 +15,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 type TabKey = "all" | "upcoming" | "completed" | "cancelled";
 
@@ -22,7 +23,6 @@ export interface AdminAppointment {
   _id?: string;
   id?: string;
   appointmentCode?: string;
-  // Patient info
   patientName?: string;
   patientEmail?: string;
   patientPhone?: string;
@@ -31,7 +31,6 @@ export interface AdminAppointment {
   disease?: string;
   symptoms?: string;
   medicalHistory?: string;
-  // Doctor info
   doctorName?: string;
   doctorEmail?: string;
   doctorPhone?: string;
@@ -39,7 +38,6 @@ export interface AdminAppointment {
   department?: string;
   specialization?: string;
   bmdc?: string;
-  // Booking info
   date?: string;
   time?: string;
   mode?: string;
@@ -65,8 +63,35 @@ interface DirectoryUser {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 function extractArray<T>(payload: unknown, keys: string[] = []): T[] {
   if (Array.isArray(payload)) return payload as T[];
@@ -148,9 +173,9 @@ async function fetchMergedAppointments(
   signal?: AbortSignal
 ): Promise<AdminAppointment[]> {
   const [apptRes, usersRes, doctorsRes] = await Promise.all([
-    fetch(`${API_URL}/appointments`, { cache: "no-store", signal }),
-    fetch(`${API_URL}/users`, { cache: "no-store", signal }).catch(() => null),
-    fetch(`${API_URL}/doctors`, { cache: "no-store", signal }).catch(() => null),
+    verifyApi("/appointments", { signal }),
+    verifyApi("/users", { signal }).catch(() => null),
+    verifyApi("/doctors", { signal }).catch(() => null),
   ]);
 
   if (!apptRes.ok) throw new Error(`HTTP ${apptRes.status}`);
@@ -344,9 +369,8 @@ export default function AdminAllAppointmentsSection() {
     if (!id) return;
     setSavingId(id);
     try {
-      const res = await fetch(`${API_URL}/appointments/${id}`, {
+      const res = await verifyApi(`/appointments/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -413,7 +437,6 @@ export default function AdminAllAppointmentsSection() {
 
   return (
     <div className="space-y-5">
-      {/* Header Row */}
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
@@ -474,7 +497,6 @@ export default function AdminAllAppointmentsSection() {
         </div>
       </section>
 
-      {/* 4 KPI Cards */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
           <div className="flex items-start gap-3">
@@ -555,7 +577,6 @@ export default function AdminAllAppointmentsSection() {
         </div>
       </section>
 
-      {/* Tabs + Table Card */}
       <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -766,7 +787,6 @@ export default function AdminAllAppointmentsSection() {
         </p>
       </section>
 
-      {/* View Details Modal */}
       {detailApt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
@@ -784,7 +804,6 @@ export default function AdminAllAppointmentsSection() {
             </div>
 
             <div className="mt-5 grid gap-5 sm:grid-cols-2">
-              {/* Patient Details */}
               <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-4 sm:col-span-2">
                 <h4 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
                   <User className="h-4 w-4 text-blue-600" />
@@ -854,7 +873,6 @@ export default function AdminAllAppointmentsSection() {
                 </div>
               </div>
 
-              {/* Doctor Details */}
               <div className="rounded-2xl border border-blue-100 bg-blue-50/40 p-4 sm:col-span-2">
                 <h4 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
                   <Stethoscope className="h-4 w-4 text-blue-600" />
@@ -906,7 +924,6 @@ export default function AdminAllAppointmentsSection() {
         </div>
       )}
 
-      {/* Reschedule Modal */}
       {rescheduleApt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
           <form
@@ -969,9 +986,12 @@ export default function AdminAllAppointmentsSection() {
               </button>
               <button
                 type="submit"
-                className="cursor-pointer rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                disabled={
+                  savingId === String(rescheduleApt._id || rescheduleApt.id || "")
+                }
+                className="cursor-pointer rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                Save Schedule  
+                Save Schedule
               </button>
             </div>
           </form>

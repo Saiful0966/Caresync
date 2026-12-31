@@ -1,4 +1,5 @@
 
+
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -19,6 +20,7 @@ import {
   Users,
   Zap,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 interface SlotItem {
   _id: string;
@@ -61,8 +63,12 @@ interface TransactionItem {
   patientName?: string;
   doctorEmail?: string;
   amount?: number;
+  fee?: number;
   status?: string;
+  paymentStatus?: string;
   createdAt?: string;
+  date?: string;
+  paidAt?: string;
 }
 
 interface DoctorProfile {
@@ -76,8 +82,21 @@ interface DoctorProfile {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+async function getAuthHeaders(extra: HeadersInit = {}): Promise<HeadersInit> {
+  try {
+    const rawToken = await getTokenFromClient();
+    const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+    return {
+      ...extra,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  } catch {
+    return extra;
+  }
+}
 
 function extractArray(payload: unknown): unknown[] {
   if (Array.isArray(payload)) return payload;
@@ -169,6 +188,14 @@ function statusBadgeStyle(status?: string): string {
   return "bg-amber-50 text-amber-700 border-amber-200";
 }
 
+function getTxAmount(t: TransactionItem): number {
+  return Number(t.amount ?? t.fee ?? 0) || 0;
+}
+
+function getTxDateStr(t: TransactionItem): string {
+  return String(t.paidAt || t.createdAt || t.date || "");
+}
+
 export default function DoctorDashboardPage({
   searchQuery = "",
 }: {
@@ -205,6 +232,7 @@ export default function DoctorDashboardPage({
         try {
           const sessionRes = await fetch("/api/auth/get-session", {
             cache: "no-store",
+            credentials: "include",
             signal: controller.signal,
           });
           if (sessionRes.ok) {
@@ -225,25 +253,39 @@ export default function DoctorDashboardPage({
           // Ignore session fetch errors
         }
 
+        const authHeaders = await getAuthHeaders();
+
         const apptUrl = currentEmail
           ? `${API_URL}/appointments?doctorEmail=${encodeURIComponent(currentEmail)}`
           : `${API_URL}/appointments`;
 
+        const txUrl = currentEmail
+          ? `${API_URL}/transactions?doctorEmail=${encodeURIComponent(currentEmail)}`
+          : `${API_URL}/transactions`;
+
         const [slotsRes, usersRes, apptRes, txRes] = await Promise.all([
           fetch(`${API_URL}/slots`, {
+            headers: authHeaders,
             cache: "no-store",
+            credentials: "include",
             signal: controller.signal,
           }),
           fetch(`${API_URL}/user?role=doctor`, {
+            headers: authHeaders,
             cache: "no-store",
+            credentials: "include",
             signal: controller.signal,
           }),
           fetch(apptUrl, {
+            headers: authHeaders,
             cache: "no-store",
+            credentials: "include",
             signal: controller.signal,
           }).catch(() => null),
-          fetch(`${API_URL}/transactions`, {
+          fetch(txUrl, {
+            headers: authHeaders,
             cache: "no-store",
+            credentials: "include",
             signal: controller.signal,
           }).catch(() => null),
         ]);
@@ -331,7 +373,12 @@ export default function DoctorDashboardPage({
 
   const refreshSlots = async () => {
     try {
-      const res = await fetch(`${API_URL}/slots`, { cache: "no-store" });
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(`${API_URL}/slots`, {
+        headers: authHeaders,
+        cache: "no-store",
+        credentials: "include",
+      });
       if (!res.ok) return;
       const list = extractArray(await res.json()) as SlotItem[];
       const email = String(doctor.email || "").trim().toLowerCase();
@@ -349,8 +396,11 @@ export default function DoctorDashboardPage({
 
   const handleDeleteSlot = async (slotId: string) => {
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_URL}/slots/${slotId}`, {
         method: "DELETE",
+        headers: authHeaders,
+        credentials: "include",
       });
       if (!res.ok) throw new Error("Delete failed");
       setSlots((prev) => prev.filter((s) => s._id !== slotId));
@@ -376,9 +426,13 @@ export default function DoctorDashboardPage({
     if (!editingSlot) return;
     setUpdatingSlot(true);
     try {
+      const headers = await getAuthHeaders({
+        "Content-Type": "application/json",
+      });
       const res = await fetch(`${API_URL}/slots/${editingSlot._id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers,
+        credentials: "include",
         body: JSON.stringify({
           date: editForm.date,
           startTime: formatTime12h(editForm.startTime),
@@ -415,20 +469,20 @@ export default function DoctorDashboardPage({
     return (exactToday.length > 0 ? exactToday : filteredSlots).slice(0, 5);
   }, [filteredSlots, todayIso]);
 
-  const successfulTx = useMemo(
-    () =>
-      transactions.filter((t) => {
-        const matchesDoc =
-          !doctor.email ||
-          !t.doctorEmail ||
-          String(t.doctorEmail).trim().toLowerCase() ===
-            String(doctor.email).trim().toLowerCase();
-        return matchesDoc && isPaymentSuccess(t.status);
-      }),
-    [transactions, doctor.email]
-  );
+  const successfulTx = useMemo(() => {
+    const email = String(doctor.email || "").trim().toLowerCase();
+    return transactions.filter((t) => {
+      const matchesDoc =
+        !email ||
+        !t.doctorEmail ||
+        String(t.doctorEmail).trim().toLowerCase() === email;
+      return (
+        matchesDoc &&
+        (isPaymentSuccess(t.status) || isPaymentSuccess(t.paymentStatus))
+      );
+    });
+  }, [transactions, doctor.email]);
 
-  // Single source of truth: paid transactions first, fallback to appointments (never add slots)
   const paidPatients = useMemo(() => {
     const map = new Map<
       string,
@@ -454,8 +508,8 @@ export default function DoctorDashboardPage({
           name: t.patientName || prev?.name || "Paid Patient",
           email: t.patientEmail || prev?.email || "",
           disease: "Paid Consultation",
-          date: t.createdAt || prev?.date || todayIso,
-          amount: (prev?.amount || 0) + (Number(t.amount) || 0),
+          date: getTxDateStr(t) || prev?.date || todayIso,
+          amount: (prev?.amount || 0) + getTxAmount(t),
         });
       }
       return Array.from(map.values());
@@ -496,10 +550,16 @@ export default function DoctorDashboardPage({
     const totalAppointments = validAppts.length;
     const todayCount = validAppts.filter((a) => a.date === todayIso).length;
     const totalPatients = paidPatients.length;
-    const paidEarnings =
-      successfulTx.length > 0
-        ? successfulTx.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
-        : paidPatients.reduce((sum, p) => sum + p.amount, 0);
+
+    const txSum = successfulTx.reduce((sum, t) => sum + getTxAmount(t), 0);
+    const apptPaidSum = validAppts
+      .filter(
+        (a) =>
+          isPaymentSuccess(a.paymentStatus) || isPaymentSuccess(a.status)
+      )
+      .reduce((sum, a) => sum + (Number(a.fee) || 0), 0);
+
+    const paidEarnings = successfulTx.length > 0 ? txSum : apptPaidSum;
 
     return {
       totalAppointments,
@@ -512,8 +572,8 @@ export default function DoctorDashboardPage({
   const todayIncome = useMemo(() => {
     if (successfulTx.length > 0) {
       return successfulTx
-        .filter((t) => String(t.createdAt || "").startsWith(todayIso))
-        .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+        .filter((t) => getTxDateStr(t).startsWith(todayIso))
+        .reduce((sum, t) => sum + getTxAmount(t), 0);
     }
     return paidPatients
       .filter((p) => String(p.date || "").startsWith(todayIso))
@@ -789,7 +849,9 @@ export default function DoctorDashboardPage({
             <div className="space-y-2 text-xs sm:col-span-4">
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-2.5">
                 <p className="text-[10px] text-slate-500">Today&apos;s Income</p>
-                <p className="font-bold text-slate-900">৳{todayIncome}</p>
+                <p className="font-bold text-slate-900">
+                  ৳{todayIncome.toLocaleString("en-US")}
+                </p>
               </div>
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-2.5">
                 <p className="text-[10px] text-slate-500">Paid Earnings</p>

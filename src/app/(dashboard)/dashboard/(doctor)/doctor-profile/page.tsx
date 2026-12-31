@@ -1,8 +1,10 @@
 
+
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 import {
   Award,
   Briefcase,
@@ -53,8 +55,22 @@ export interface DoctorProfileData {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+//   JWT thakle  Authorization: Bearer <token> header baniye dei 
+async function getAuthHeaders(includeJson = false): Promise<HeadersInit> {
+  const token = await getTokenFromClient();
+  const headers: Record<string, string> = {};
+
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 const DEFAULT_PROFILE: DoctorProfileData = {
   fullName: "Full Name",
@@ -324,9 +340,16 @@ export default function DoctorMyProfilePage() {
   const fetchDynamicPatientsCount = useCallback(
     async (email: string, signal?: AbortSignal): Promise<number | null> => {
       try {
+        //  Protected GET /appointments- Bearer token
+        const authHeaders = await getAuthHeaders();
         const res = await fetch(
           `${API_URL}/appointments?doctorEmail=${encodeURIComponent(email)}`,
-          { cache: "no-store", signal }
+          {
+            headers: authHeaders,
+            credentials: "include",
+            cache: "no-store",
+            signal,
+          }
         );
         if (!res.ok) return null;
         const rows = extractArray(await res.json());
@@ -382,10 +405,17 @@ export default function DoctorMyProfilePage() {
           // Local/preview fallback
         }
 
+        // Protected GET /doctors/profile-এ Bearer token 
+        const authHeaders = await getAuthHeaders();
         const [profileRes, dynamicCount] = await Promise.all([
           fetch(
             `${API_URL}/doctors/profile?email=${encodeURIComponent(email)}`,
-            { cache: "no-store", signal: controller.signal }
+            {
+              headers: authHeaders,
+              credentials: "include",
+              cache: "no-store",
+              signal: controller.signal,
+            }
           ).catch(() => null),
           fetchDynamicPatientsCount(email, controller.signal),
         ]);
@@ -494,11 +524,14 @@ export default function DoctorMyProfilePage() {
         image: cleanedAvatar,
       };
 
+      // Protected PATCH /doctors/profile-এ Content-Type + Bearer token 
+      const authHeaders = await getAuthHeaders(true);
       const res = await fetch(
         `${API_URL}/doctors/profile?email=${encodeURIComponent(profile.email)}`,
         {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders,
+          credentials: "include",
           body: JSON.stringify(payload),
         }
       );

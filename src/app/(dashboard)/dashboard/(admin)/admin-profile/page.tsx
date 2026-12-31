@@ -1,3 +1,7 @@
+
+
+
+
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
@@ -17,6 +21,7 @@ import {
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 interface EducationItem {
   id: string;
@@ -48,7 +53,7 @@ interface ToastState {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
 
 const DEFAULT_PROFILE: ProfileData = {
@@ -64,6 +69,32 @@ const DEFAULT_PROFILE: ProfileData = {
   joinedDate: "—",
   education: [],
 };
+
+// Attach Bearer token when available so protected Express routes accept the request.
+async function getAuthHeaders(extra: HeadersInit = {}): Promise<HeadersInit> {
+  try {
+    const rawToken = await getTokenFromClient();
+    const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+    return {
+      ...extra,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  } catch {
+    return extra;
+  }
+}
+
+// Normalize API responses that may return an array or a wrapped object.
+function extractUsersArray(payload: unknown): Record<string, unknown>[] {
+  if (Array.isArray(payload)) return payload as Record<string, unknown>[];
+  if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    for (const key of ["data", "users", "items"]) {
+      if (Array.isArray(obj[key])) return obj[key] as Record<string, unknown>[];
+    }
+  }
+  return [];
+}
 
 function isValidHttpUrl(raw: string): boolean {
   const val = raw.trim();
@@ -120,6 +151,7 @@ export default function AdminProfilePage() {
       try {
         const sessionRes = await fetch("/api/auth/get-session", {
           cache: "no-store",
+          credentials: "include",
           signal: controller.signal,
         }).catch(() => null);
 
@@ -145,8 +177,11 @@ export default function AdminProfilePage() {
           if (s?.user?.role) sessionRole = String(s.user.role);
         }
 
+        const authHeaders = await getAuthHeaders();
         const usersRes = await fetch(`${API_URL}/user`, {
+          headers: authHeaders,
           cache: "no-store",
+          credentials: "include",
           signal: controller.signal,
         }).catch(() => null);
 
@@ -154,12 +189,13 @@ export default function AdminProfilePage() {
 
         let matched: Record<string, unknown> | undefined;
         if (usersRes && usersRes.ok) {
-          const list = (await usersRes.json()) as Record<string, unknown>[];
-          if (Array.isArray(list) && list.length > 0) {
+          const list = extractUsersArray(await usersRes.json());
+          if (list.length > 0) {
             matched = email
               ? list.find(
-                  (u) => String(u.email || "").toLowerCase() === email
-                ) || list[0]
+                  (u) =>
+                    String(u.email || "").trim().toLowerCase() === email
+                )
               : list[0];
           }
         }
@@ -218,6 +254,56 @@ export default function AdminProfilePage() {
     showToast("error", "Changes discarded.");
   };
 
+  const syncProfileToServer = async (
+    data: ProfileData
+  ): Promise<{ ok: boolean; serverUser?: Record<string, unknown> }> => {
+    if (!data.id) {
+      showToast("error", "User record ID missing; cannot persist to server.");
+      return { ok: false };
+    }
+
+    const payload = {
+      name: data.name.trim(),
+      phone: data.phone.trim(),
+      dateOfBirth: data.dateOfBirth.trim(),
+      gender: data.gender.trim(),
+      image: data.imageUrl.trim(),
+      imageUrl: data.imageUrl.trim(),
+      address: data.address.trim(),
+      education: data.education,
+    };
+
+    const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+    const res = await fetch(`${API_URL}/user/${encodeURIComponent(data.id)}`, {
+      method: "PATCH",
+      headers,
+      credentials: "include",
+      body: JSON.stringify(payload),
+    });
+
+    const body = (await res.json().catch(() => null)) as {
+      message?: string;
+      data?: Record<string, unknown>;
+      user?: Record<string, unknown>;
+    } | null;
+
+    if (!res.ok) {
+      showToast(
+        "error",
+        body?.message || "Failed to save profile on server."
+      );
+      return { ok: false };
+    }
+
+    const serverUser =
+      body?.data ||
+      body?.user ||
+      (body as Record<string, unknown> | null) ||
+      undefined;
+
+    return { ok: true, serverUser: serverUser ?? undefined };
+  };
+
   const handleSave = async () => {
     if (!isValidHttpUrl(draft.imageUrl)) {
       showToast("error", "Image URL must be a valid http:// or https:// link.");
@@ -226,47 +312,44 @@ export default function AdminProfilePage() {
 
     setSaving(true);
     try {
-      const payload = {
+      const updated: ProfileData = {
+        ...draft,
+        email: profile.email,
         name: draft.name.trim(),
         phone: draft.phone.trim(),
         dateOfBirth: draft.dateOfBirth.trim(),
         gender: draft.gender.trim(),
-        image: draft.imageUrl.trim(),
         imageUrl: draft.imageUrl.trim(),
         address: draft.address.trim(),
-        education: draft.education,
       };
 
-      if (draft.id) {
-        const res = await fetch(
-          `${API_URL}/user/${encodeURIComponent(draft.id)}`,
-          {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          }
-        );
+      const result = await syncProfileToServer(updated);
+      if (!result.ok) return;
 
-        if (!res.ok) {
-          const errBody = (await res.json().catch(() => null)) as {
-            message?: string;
-          } | null;
-          showToast(
-            "error",
-            errBody?.message || "Failed to save profile on server."
-          );
-          return;
-        }
-      }
-
-      const updated: ProfileData = {
-        ...draft,
-        email: profile.email,
-        imageUrl: payload.imageUrl,
+      const su = result.serverUser;
+      const persisted: ProfileData = {
+        ...updated,
+        name: su && typeof su.name === "string" ? su.name : updated.name,
+        phone: su && typeof su.phone === "string" ? su.phone : updated.phone,
+        dateOfBirth:
+          su && typeof su.dateOfBirth === "string"
+            ? su.dateOfBirth
+            : updated.dateOfBirth,
+        address:
+          su && typeof su.address === "string" ? su.address : updated.address,
+        gender: su && typeof su.gender === "string" ? su.gender : updated.gender,
+        imageUrl:
+          su &&
+          (typeof su.imageUrl === "string" || typeof su.image === "string")
+            ? String(su.imageUrl || su.image)
+            : updated.imageUrl,
+        education: Array.isArray(su?.education)
+          ? (su.education as EducationItem[])
+          : updated.education,
       };
 
-      setProfile(updated);
-      setDraft(updated);
+      setProfile(persisted);
+      setDraft(persisted);
       setAvatarBroken(false);
       setIsEditing(false);
       showToast("success", "Profile updated successfully!");
@@ -295,7 +378,7 @@ export default function AdminProfilePage() {
     setShowEduForm(true);
   };
 
-  const saveEducation = (e: React.FormEvent) => {
+  const saveEducation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!eduDegree.trim() || !eduInstitution.trim()) return;
 
@@ -316,18 +399,34 @@ export default function AdminProfilePage() {
     setDraft(updated);
     setShowEduForm(false);
     setEditingEduId(null);
-    showToast(
-      "success",
-      editingEduId ? "Education updated!" : "Education added!"
-    );
+
+    try {
+      const result = await syncProfileToServer(updated);
+      if (result.ok) {
+        showToast(
+          "success",
+          editingEduId ? "Education updated!" : "Education added!"
+        );
+      }
+    } catch {
+      showToast("error", "Network error while saving education.");
+    }
   };
 
-  const deleteEducation = (id: string) => {
+  const deleteEducation = async (id: string) => {
     const nextList = profile.education.filter((x) => x.id !== id);
     const updated = { ...profile, education: nextList };
     setProfile(updated);
     setDraft(updated);
-    showToast("success", "Education removed.");
+
+    try {
+      const result = await syncProfileToServer(updated);
+      if (result.ok) {
+        showToast("success", "Education removed.");
+      }
+    } catch {
+      showToast("error", "Network error while removing education.");
+    }
   };
 
   const activeData = isEditing ? draft : profile;
@@ -673,7 +772,7 @@ export default function AdminProfilePage() {
 
             {showEduForm && (
               <form
-                onSubmit={saveEducation}
+                onSubmit={(e) => void saveEducation(e)}
                 className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2"
               >
                 <input
@@ -765,7 +864,7 @@ export default function AdminProfilePage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => deleteEducation(edu.id)}
+                      onClick={() => void deleteEducation(edu.id)}
                       className="cursor-pointer rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

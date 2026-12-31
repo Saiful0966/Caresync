@@ -3,6 +3,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 import {
   ArrowRight,
   Calendar,
@@ -43,8 +44,22 @@ interface TransactionRecord {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+//  JWT Authorization: Bearer <token> 
+async function getAuthHeaders(includeJson = false): Promise<HeadersInit> {
+  const token = await getTokenFromClient();
+  const headers: Record<string, string> = {};
+
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 function extractArray(payload: unknown): TransactionRecord[] {
   if (Array.isArray(payload)) return payload as TransactionRecord[];
@@ -192,11 +207,16 @@ export default function PaymentHistorySection({
           }
         }
 
+        const authHeaders = await getAuthHeaders();
+
         const url = email
           ? `${API_URL}/transactions?patientEmail=${encodeURIComponent(email)}&includeAppointments=true`
           : `${API_URL}/transactions?includeAppointments=true`;
 
+        //  GET /transactions- Bearer token 
         const res = await fetch(url, {
+          headers: authHeaders,
+          credentials: "include",
           cache: "no-store",
           signal: controller.signal,
         });
@@ -214,7 +234,10 @@ export default function PaymentHistorySection({
           const apptUrl = email
             ? `${API_URL}/appointments?patientEmail=${encodeURIComponent(email)}`
             : `${API_URL}/appointments`;
+          //  fallback GET /appointments- & Bearer token 
           const apptRes = await fetch(apptUrl, {
+            headers: authHeaders,
+            credentials: "include",
             cache: "no-store",
             signal: controller.signal,
           });

@@ -3,8 +3,10 @@ import { headers } from 'next/headers'
 import { stripe } from '@/lib/stripe'
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000'
+  process.env.NEXT_PUBLIC_API_URL || ''
 ).replace(/\/+$/, '')
+
+const INTERNAL_API_SECRET = String(process.env.INTERNAL_API_SECRET || '').trim()
 
 export async function POST(request) {
   try {
@@ -21,7 +23,10 @@ export async function POST(request) {
     // Fetch the appointment from the backend so we use the real fee, never client-supplied prices
     const apptRes = await fetch(
       `${API_URL}/appointments/${encodeURIComponent(appointmentId)}`,
-      { cache: 'no-store' }
+      {
+        cache: 'no-store',
+        headers: INTERNAL_API_SECRET ? { 'x-internal-secret': INTERNAL_API_SECRET } : {},
+      }
     )
 
     if (!apptRes.ok) {
@@ -66,8 +71,7 @@ export async function POST(request) {
     const headersList = await headers()
     const origin =
       headersList.get('origin') ||
-      process.env.NEXT_PUBLIC_APP_URL ||
-      'http://localhost:3000'
+      process.env.BETTER_AUTH_URL || ''
 
     const doctorId = encodeURIComponent(String(appt.doctorId || ''))
     const encodedAppointmentId = encodeURIComponent(appointmentId)

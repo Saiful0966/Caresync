@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import toast from "react-hot-toast";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 import {
   BadgeCheck,
   Building2,
@@ -467,7 +468,8 @@ export default function FeaturedSpecialistsSection() {
         const city = doc.city || doc.location || "Dhaka, Bangladesh";
         const docName = doc.name || doc.fullName || "Doctor";
         const docImage = doc.image || doc.avatarUrl || "";
-        await fetch(`${API_URL}/wishlist`, {
+        const token = await getTokenFromClient();
+      await fetch(`${API_URL}/wishlist`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

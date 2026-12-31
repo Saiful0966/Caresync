@@ -3,6 +3,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 import {
   Wallet,
   CalendarCheck,
@@ -45,8 +46,14 @@ interface BreakdownSlice {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+//  JWT  Authorization: Bearer <token> 
+async function getAuthHeaders(): Promise<HeadersInit> {
+  const token = await getTokenFromClient();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 const DOCTOR_PROMO_IMAGE =
   "https://static.vecteezy.com/system/resources/previews/046/680/177/non_2x/an-pakistani-male-doctor-on-isolated-transparent-background-png.png";
@@ -156,14 +163,29 @@ export default function DoctorEarningsPage() {
       }
 
       try {
+        //  Protected Express API  Bearer token 
+        const authHeaders = await getAuthHeaders();
+
         const [txRes, apptRes] = await Promise.all([
+          // /transactions- Bearer token
           fetch(
             `${API_URL}/transactions?doctorEmail=${encodeURIComponent(email)}`,
-            { cache: "no-store", signal: controller.signal }
+            {
+              headers: authHeaders,
+              credentials: "include",
+              cache: "no-store",
+              signal: controller.signal,
+            }
           ).catch(() => null),
+          // /appointments- Bearer token
           fetch(
             `${API_URL}/appointments?doctorEmail=${encodeURIComponent(email)}`,
-            { cache: "no-store", signal: controller.signal }
+            {
+              headers: authHeaders,
+              credentials: "include",
+              cache: "no-store",
+              signal: controller.signal,
+            }
           ).catch(() => null),
         ]);
 

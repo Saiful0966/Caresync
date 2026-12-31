@@ -1,5 +1,8 @@
+
+
 import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import {
   Calendar,
   CheckCircle2,
@@ -11,8 +14,19 @@ import {
 import { stripe } from "@/lib/stripe";
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+const INTERNAL_API_SECRET = String(
+  process.env.INTERNAL_API_SECRET || ""
+).trim();
+
+function internalHeaders(extra: Record<string, string> = {}) {
+  return {
+    ...extra,
+    ...(INTERNAL_API_SECRET ? { "x-internal-secret": INTERNAL_API_SECRET } : {}),
+  };
+}
 
 interface AppointmentSummary {
   doctorName?: string;
@@ -43,12 +57,15 @@ async function SuccessContent({
 }: {
   searchParams: Promise<{ session_id?: string }>;
 }) {
+  // Opt into runtime dynamic rendering without route segment config exports.
+  await connection();
+
   const { session_id: sessionId } = await searchParams;
 
   let isPaid = false;
   let verified = false;
   let amountTotal: number | null = null;
-  let currency = "bdt";
+  let currency = "BDT";
   let transactionId = "";
   let appointment: AppointmentSummary | null = null;
 
@@ -75,7 +92,7 @@ async function SuccessContent({
           `${API_URL}/appointments/${encodeURIComponent(appointmentId)}`,
           {
             method: "PATCH",
-            headers: { "Content-Type": "application/json" },
+            headers: internalHeaders({ "Content-Type": "application/json" }),
             cache: "no-store",
             body: JSON.stringify({
               paymentStatus: "paid",
@@ -87,8 +104,15 @@ async function SuccessContent({
         );
 
         if (patchRes.ok) {
-          const json = await patchRes.json().catch(() => null);
-          appointment = (json?.data || json) as AppointmentSummary | null;
+          const json = (await patchRes.json().catch(() => null)) as
+            | { data?: AppointmentSummary }
+            | AppointmentSummary
+            | null;
+          if (json && typeof json === "object" && "data" in json && json.data) {
+            appointment = json.data;
+          } else {
+            appointment = json as AppointmentSummary | null;
+          }
         }
       }
     } catch (err) {

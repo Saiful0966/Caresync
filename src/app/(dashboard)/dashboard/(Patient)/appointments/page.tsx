@@ -5,6 +5,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import toast from "react-hot-toast";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 import {
   Building2,
   Calendar,
@@ -19,8 +20,22 @@ import {
 } from "lucide-react";
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+//Better Auth  JWT Authorization: Bearer <token> 
+async function getAuthHeaders(includeJson = false): Promise<HeadersInit> {
+  const token = await getTokenFromClient();
+  const headers: Record<string, string> = {};
+
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 interface ApiAppointment {
   _id?: string;
@@ -155,7 +170,14 @@ async function fetchAppointmentsData(signal: AbortSignal): Promise<{
     ? `${API_URL}/appointments?patientEmail=${encodeURIComponent(email)}`
     : `${API_URL}/appointments`;
 
-  const res = await fetch(url, { cache: "no-store", signal });
+  // GET /appointments- Bearer token pathanohoiche  (Express-verifyApi)
+  const headers = await getAuthHeaders();
+  const res = await fetch(url, {
+    headers,
+    credentials: "include",
+    cache: "no-store",
+    signal,
+  });
   if (!res.ok) throw new Error("Failed to fetch appointments");
 
   const raw = extractArray(await res.json()) as ApiAppointment[];
@@ -263,9 +285,12 @@ export default function MyAppointmentsPage() {
 
     setSaving(true);
     try {
+      //  PATCH /appointments/:id-এ Content-Type + Bearer token 
+      const headers = await getAuthHeaders(true);
       const res = await fetch(`${API_URL}/appointments/${id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers,
+        credentials: "include",
         body: JSON.stringify({
           date: editDate,
           time: editTime,

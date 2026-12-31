@@ -1,3 +1,6 @@
+
+
+
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -12,6 +15,7 @@ import {
   Check,
   ShieldAlert,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 type ScheduleTab = "all" | "approved" | "pending" | "flagged";
 type SlotStatus = "pending" | "available" | "booked" | "rejected";
@@ -41,7 +45,38 @@ interface DoctorLookup {
   department?: string;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || ""
+).replace(/\/+$/, "");
+
+// JWT Bearer token & cookie
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  // Client helper token 
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 function normalizeStatus(raw?: string): SlotStatus {
   const s = String(raw || "pending").toLowerCase();
@@ -53,7 +88,7 @@ function normalizeStatus(raw?: string): SlotStatus {
 
 function getMonthKey(dateStr: string): string {
   const match = /^(\d{4}-\d{2})/.exec(dateStr);
-  return match ? match[1] : "2026-12";
+  return match ? match[1] : "";
 }
 
 export default function DoctorScheduleVerificationPage() {
@@ -65,19 +100,21 @@ export default function DoctorScheduleVerificationPage() {
 
   const [search, setSearch] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("All");
-  const [monthFilter, setMonthFilter] = useState("2026-12");
+  // Empty string shows all months by default (including  slots)
+  const [monthFilter, setMonthFilter] = useState("");
   const [activeTab, setActiveTab] = useState<ScheduleTab>("all");
 
   const [reviewSlot, setReviewSlot] = useState<SlotRecord | null>(null);
   const [busySlotId, setBusySlotId] = useState<string | null>(null);
 
+  // Slots & doctors list refresh helper
   const loadData = useCallback(
     async (showLoader = false, signal?: AbortSignal) => {
       if (showLoader) setLoading(true);
       try {
         const [slotsRes, doctorsRes] = await Promise.all([
-          fetch(`${API_URL}/slots`, { cache: "no-store", signal }),
-          fetch(`${API_URL}/doctors`, { cache: "no-store", signal }),
+          verifyApi("/slots", { signal }),
+          verifyApi("/doctors", { signal }),
         ]);
 
         if (!slotsRes.ok) throw new Error("Failed to load slots");
@@ -104,20 +141,15 @@ export default function DoctorScheduleVerificationPage() {
     []
   );
 
+  // Initial mount slots & doctors data fetch
   useEffect(() => {
     const controller = new AbortController();
 
     async function init() {
       try {
         const [slotsRes, doctorsRes] = await Promise.all([
-          fetch(`${API_URL}/slots`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }),
-          fetch(`${API_URL}/doctors`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }),
+          verifyApi("/slots", { signal: controller.signal }),
+          verifyApi("/doctors", { signal: controller.signal }),
         ]);
 
         if (!slotsRes.ok) throw new Error("Failed to load slots");
@@ -154,6 +186,7 @@ export default function DoctorScheduleVerificationPage() {
     return () => controller.abort();
   }, []);
 
+  // Slot records- sathe  doctor profile 
   const enrichedSlots = useMemo(() => {
     return slots.map((slot) => {
       const doc = doctorsMap[String(slot.doctorId || "")];
@@ -214,6 +247,7 @@ export default function DoctorScheduleVerificationPage() {
     });
   }, [enrichedSlots, activeTab, departmentFilter, monthFilter, search]);
 
+  // Slot verification status PATCH & state/modal sync 
   const handleStatusUpdate = async (
     slotId: string,
     nextStatus: "available" | "rejected" | "pending",
@@ -221,11 +255,13 @@ export default function DoctorScheduleVerificationPage() {
   ) => {
     setBusySlotId(slotId);
     try {
-      const res = await fetch(`${API_URL}/slots/${slotId}/status`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
+      const res = await verifyApi(
+        `/slots/${encodeURIComponent(slotId)}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
       if (!res.ok) throw new Error("Failed to update slot status");
       const updated = await res.json();
 
@@ -309,12 +345,23 @@ export default function DoctorScheduleVerificationPage() {
             ))}
           </select>
 
-          <input
-            type="month"
-            value={monthFilter}
-            onChange={(e) => setMonthFilter(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-[#2563EB]"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="month"
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-[#2563EB]"
+            />
+            {monthFilter && (
+              <button
+                type="button"
+                onClick={() => setMonthFilter("")}
+                className="cursor-pointer rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                All Months
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -371,7 +418,7 @@ export default function DoctorScheduleVerificationPage() {
             <button
               type="button"
               onClick={() => setActiveTab("all")}
-              className={`rounded-lg px-3 py-1.5 cursor-pointer ${
+              className={`cursor-pointer rounded-lg px-3 py-1.5 ${
                 activeTab === "all"
                   ? "bg-[#2563EB] text-white"
                   : "text-slate-600 hover:bg-white"
@@ -382,7 +429,7 @@ export default function DoctorScheduleVerificationPage() {
             <button
               type="button"
               onClick={() => setActiveTab("approved")}
-              className={`rounded-lg px-3 py-1.5 cursor-pointer ${
+              className={`cursor-pointer rounded-lg px-3 py-1.5 ${
                 activeTab === "approved"
                   ? "bg-[#2563EB] text-white"
                   : "text-slate-600 hover:bg-white"
@@ -393,7 +440,7 @@ export default function DoctorScheduleVerificationPage() {
             <button
               type="button"
               onClick={() => setActiveTab("pending")}
-              className={`rounded-lg px-3 py-1.5 cursor-pointer ${
+              className={`cursor-pointer rounded-lg px-3 py-1.5 ${
                 activeTab === "pending"
                   ? "bg-[#2563EB] text-white"
                   : "text-slate-600 hover:bg-white"
@@ -404,7 +451,7 @@ export default function DoctorScheduleVerificationPage() {
             <button
               type="button"
               onClick={() => setActiveTab("flagged")}
-              className={`rounded-lg px-3 py-1.5 cursor-pointer ${
+              className={`cursor-pointer rounded-lg px-3 py-1.5 ${
                 activeTab === "flagged"
                   ? "bg-[#2563EB] text-white"
                   : "text-slate-600 hover:bg-white"
@@ -511,7 +558,7 @@ export default function DoctorScheduleVerificationPage() {
                               | "rejected";
                             void handleStatusUpdate(slot._id, next, false);
                           }}
-                          className={`rounded-full border px-3 py-1 text-xs font-semibold outline-none cursor-pointer ${
+                          className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold outline-none ${
                             selectVal === "available"
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                               : selectVal === "rejected"
@@ -528,7 +575,7 @@ export default function DoctorScheduleVerificationPage() {
                         <button
                           type="button"
                           onClick={() => setReviewSlot(slot)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
                         >
                           <CalendarCheck2 className="h-3.5 w-3.5" />
                           Review Slots
@@ -562,7 +609,7 @@ export default function DoctorScheduleVerificationPage() {
               <button
                 type="button"
                 onClick={() => setReviewSlot(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -603,7 +650,7 @@ export default function DoctorScheduleVerificationPage() {
               <button
                 type="button"
                 onClick={() => setReviewSlot(null)}
-                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="cursor-pointer rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
@@ -613,7 +660,7 @@ export default function DoctorScheduleVerificationPage() {
                 onClick={() =>
                   void handleStatusUpdate(reviewSlot._id, "rejected", true)
                 }
-                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60 cursor-pointer"
+                className="cursor-pointer rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
               >
                 Reject / Request Change
               </button>
@@ -623,7 +670,7 @@ export default function DoctorScheduleVerificationPage() {
                 onClick={() =>
                   void handleStatusUpdate(reviewSlot._id, "available", true)
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
               >
                 <Check className="h-3.5 w-3.5" />
                 Approve Schedule

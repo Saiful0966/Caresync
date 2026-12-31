@@ -1,3 +1,5 @@
+
+
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
@@ -13,6 +15,7 @@ import {
   Send,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 type SlotMode = "Online" | "In-Person";
 type SlotStatus = "Pending" | "Available" | "Booked" | "Rejected";
@@ -31,7 +34,37 @@ interface SlotItem {
   status: SlotStatus;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || ""
+).replace(/\/+$/, "");
+
+// JWT Bearer token & cookie authenticated API request wrapper
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 const TIME_OPTIONS = [
   "08:00 AM",
@@ -106,10 +139,10 @@ export default function SchedulePage() {
     async function fetchSlots() {
       setLoading(true);
       try {
-        const url = doctorId
-          ? `${API_URL}/slots?doctorId=${encodeURIComponent(doctorId)}`
-          : `${API_URL}/slots`;
-        const res = await fetch(url);
+        const path = doctorId
+          ? `/slots?doctorId=${encodeURIComponent(doctorId)}`
+          : "/slots";
+        const res = await verifyApi(path);
         if (!res.ok) throw new Error("Failed to load slots");
         const data = await res.json();
         if (cancelled) return;
@@ -199,28 +232,38 @@ export default function SchedulePage() {
 
     try {
       if (editingSlot) {
-        const res = await fetch(`${API_URL}/slots/${editingSlot._id}`, {
+        const res = await verifyApi(`/slots/${encodeURIComponent(editingSlot._id)}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        if (!res.ok) throw new Error("Update failed");
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => null)) as {
+            message?: string;
+          } | null;
+          throw new Error(errData?.message || `Update failed (${res.status})`);
+        }
         toast.success("Time slot updated.");
       } else {
-        const res = await fetch(`${API_URL}/slots`, {
+        const res = await verifyApi("/slots", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        if (!res.ok) throw new Error("Create failed");
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => null)) as {
+            message?: string;
+          } | null;
+          throw new Error(errData?.message || `Create failed (${res.status})`);
+        }
         toast.success("Time slot sent for admin approval.");
       }
 
       setModalOpen(false);
       setEditingSlot(null);
       triggerReload();
-    } catch {
-      toast.error("Failed to save slot.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save slot."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -233,14 +276,21 @@ export default function SchedulePage() {
     }
 
     try {
-      const res = await fetch(`${API_URL}/slots/${slot._id}`, {
+      const res = await verifyApi(`/slots/${encodeURIComponent(slot._id)}`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error("Delete failed");
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        throw new Error(errData?.message || `Delete failed (${res.status})`);
+      }
       toast.success("Slot deleted.");
       setSlots((prev) => prev.filter((item) => item._id !== slot._id));
-    } catch {
-      toast.error("Failed to delete slot.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to delete slot."
+      );
     }
   };
 

@@ -3,8 +3,19 @@ import Link from "next/link";
 import { ShieldCheck, XCircle } from "lucide-react";
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+const INTERNAL_API_SECRET = String(
+  process.env.INTERNAL_API_SECRET || ""
+).trim();
+
+function internalHeaders(extra: Record<string, string> = {}) {
+  return {
+    ...extra,
+    ...(INTERNAL_API_SECRET ? { "x-internal-secret": INTERNAL_API_SECRET } : {}),
+  };
+}
 
 interface PendingAppointment {
   doctorId?: string;
@@ -43,7 +54,7 @@ async function CancelContent({
     try {
       const apptRes = await fetch(
         `${API_URL}/appointments/${encodeURIComponent(appointmentId)}`,
-        { cache: "no-store" }
+        { cache: "no-store", headers: internalHeaders() }
       );
 
       if (apptRes.ok) {
@@ -68,7 +79,7 @@ async function CancelContent({
               `${API_URL}/appointments/${encodeURIComponent(appointmentId)}`,
               {
                 method: "PATCH",
-                headers: { "Content-Type": "application/json" },
+                headers: internalHeaders({ "Content-Type": "application/json" }),
                 cache: "no-store",
                 body: JSON.stringify({ status: "cancelled" }),
               }
@@ -79,7 +90,7 @@ async function CancelContent({
                 `${API_URL}/slots/${encodeURIComponent(String(appt.slotId))}`,
                 {
                   method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
+                  headers: internalHeaders({ "Content-Type": "application/json" }),
                   cache: "no-store",
                   body: JSON.stringify({ status: "available" }),
                 }

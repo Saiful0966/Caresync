@@ -25,6 +25,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 type DeptStatus = "Active" | "Inactive";
 
@@ -46,8 +47,37 @@ interface DepartmentsTotals {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+// JWT Bearer token & cookie
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  // Client helper token  
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 const ICON_OPTIONS = [
   { value: "Cardiology", label: "Cardiology" },
@@ -101,7 +131,7 @@ export default function DepartmentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
-  // Add / Edit modal
+  // Add / Edit modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingDept, setEditingDept] = useState<DepartmentItem | null>(null);
   const [name, setName] = useState("");
@@ -110,9 +140,10 @@ export default function DepartmentsPage() {
   const [icon, setIcon] = useState<string>("Cardiology");
   const [saving, setSaving] = useState(false);
 
-  // View modal
+  // View modal state
   const [viewDept, setViewDept] = useState<DepartmentItem | null>(null);
 
+  // Initial departments fetch
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -121,8 +152,7 @@ export default function DepartmentsPage() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`${API_URL}/departments`, {
-          cache: "no-store",
+        const res = await verifyApi("/departments", {
           signal: controller.signal,
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -166,8 +196,9 @@ export default function DepartmentsPage() {
     };
   }, []);
 
+  // CRUD  departments  totals refresh 
   async function refreshDepartments() {
-    const res = await fetch(`${API_URL}/departments`, { cache: "no-store" });
+    const res = await verifyApi("/departments");
     if (!res.ok) return;
     const payload = (await res.json()) as {
       data?: DepartmentItem[];
@@ -214,6 +245,7 @@ export default function DepartmentsPage() {
     setModalOpen(true);
   }
 
+  // new department (POST) & (PATCH)
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) {
@@ -224,14 +256,13 @@ export default function DepartmentsPage() {
     setSaving(true);
     try {
       const id = String(editingDept?._id || editingDept?.id || "");
-      const url = editingDept
-        ? `${API_URL}/departments/${id}`
-        : `${API_URL}/departments`;
+      const path = editingDept
+        ? `/departments/${encodeURIComponent(id)}`
+        : "/departments";
       const method = editingDept ? "PATCH" : "POST";
 
-      const res = await fetch(url, {
+      const res = await verifyApi(path, {
         method,
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
           description: description.trim(),
@@ -259,11 +290,12 @@ export default function DepartmentsPage() {
     }
   }
 
+  // Department delete 
   async function handleDelete(dept: DepartmentItem) {
     const id = String(dept._id || dept.id || "");
     if (!id) return;
     try {
-      const res = await fetch(`${API_URL}/departments/${id}`, {
+      const res = await verifyApi(`/departments/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -293,7 +325,7 @@ export default function DepartmentsPage() {
         </div>
       </section>
 
-      {/* 4 KPI Cards */}
+      {/* 4  Cards */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
           <div className="flex items-center gap-3.5">

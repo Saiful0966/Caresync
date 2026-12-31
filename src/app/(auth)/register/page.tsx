@@ -15,6 +15,8 @@
 //   EyeOff,
 //   ArrowRight,
 //   Users,
+//   Upload,
+//   Link2,
 // } from "lucide-react";
 // import { authClient } from "@/lib/auth-client";
 
@@ -27,6 +29,8 @@
 //   const [fullName, setFullName] = useState("");
 //   const [phone, setPhone] = useState("");
 //   const [email, setEmail] = useState("");
+//   const [imageUrl, setImageUrl] = useState("");
+//   const [uploadingImage, setUploadingImage] = useState(false);
 //   const [password, setPassword] = useState("");
 //   const [confirmPassword, setConfirmPassword] = useState("");
 //   const [showPassword, setShowPassword] = useState(false);
@@ -34,6 +38,48 @@
 //   const [agreed, setAgreed] = useState(false);
 //   const [error, setError] = useState("");
 //   const [submitting, setSubmitting] = useState(false);
+
+//   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+//     const file = e.target.files?.[0];
+//     if (!file) return;
+
+//     if (!file.type.startsWith("image/")) {
+//       toast.error("Please select a valid image file.");
+//       return;
+//     }
+
+//     if (file.size > 5 * 1024 * 1024) {
+//       toast.error("Image size must be 5MB or less.");
+//       return;
+//     }
+
+//     setUploadingImage(true);
+//     const toastId = toast.loading("Uploading photo...");
+
+//     try {
+//       const formData = new FormData();
+//       formData.append("file", file);
+
+//       const res = await fetch("/api/upload", {
+//         method: "POST",
+//         body: formData,
+//       });
+
+//       const data = await res.json();
+//       if (!res.ok || !data?.url) {
+//         toast.error(data?.error || "Image upload failed.", { id: toastId });
+//         return;
+//       }
+
+//       setImageUrl(data.url);
+//       toast.success("Photo uploaded!", { id: toastId });
+//     } catch {
+//       toast.error("Could not upload image.", { id: toastId });
+//     } finally {
+//       setUploadingImage(false);
+//       e.target.value = "";
+//     }
+//   };
 
 //   const handleSubmit = async (e: React.FormEvent) => {
 //     e.preventDefault();
@@ -75,11 +121,14 @@
 //     const toastId = toast.loading("Creating your CareSync account...");
 
 //     try {
+//       const trimmedImage = imageUrl.trim();
+
 //       const payload = {
 //         name: fullName.trim(),
 //         email: email.trim(),
 //         password,
 //         phone: phone.trim(),
+//         ...(trimmedImage ? { image: trimmedImage } : {}),
 //         role: role === "doctor" ? "Doctor" : "Patient",
 //         callbackURL: "/login",
 //       };
@@ -111,7 +160,7 @@
 //     }
 //   };
 
-//   const handleGoogleSignUp = async () => {
+//   const handleGoogleSignIn = async () => {
 //     const toastId = toast.loading("Redirecting to Google...");
 //     try {
 //       const { error: socialError } = await authClient.signIn.social({
@@ -129,6 +178,13 @@
 //     }
 //   };
 
+//     const handleGooglesignIn = async () => {
+
+//     const data = await authClient.signIn.social({
+//     provider: "google",
+//   });
+
+//     }  
 //   return (
 //     <section className="w-full bg-white py-10 sm:py-14">
 //       <div className="mx-auto max-w-5xl px-4 sm:px-6">
@@ -295,6 +351,51 @@
 //                 </div>
 //               </div>
 
+//               {/* Optional Profile Image URL + Upload */}
+//               <div>
+//                 <div className="mb-1 flex items-center justify-between">
+//                   <label className="text-xs font-semibold text-slate-700">
+//                     Profile Photo URL or Upload{" "}
+//                     <span className="font-normal text-slate-400">(Optional)</span>
+//                   </label>
+//                   {imageUrl.trim() && (
+//                     <button
+//                       type="button"
+//                       onClick={() => setImageUrl("")}
+//                       className="text-[11px] font-medium text-rose-600 hover:underline cursor-pointer"
+//                     >
+//                       Clear
+//                     </button>
+//                   )}
+//                 </div>
+
+//                 <div className="flex items-center gap-2">
+//                   <div className="relative flex-1">
+//                     <Link2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+//                     <input
+//                       type="text"
+//                       inputMode="url"
+//                       value={imageUrl}
+//                       onChange={(e) => setImageUrl(e.target.value)}
+//                       placeholder="https://example.com/photo.jpg or /uploads/... (optional)"
+//                       className="h-10 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100 focus:outline-none sm:text-sm"
+//                     />
+//                   </div>
+
+//                   <label className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-100">
+//                     <Upload className="h-4 w-4 text-[#2563EB]" />
+//                     <span>{uploadingImage ? "..." : "Upload"}</span>
+//                     <input
+//                       type="file"
+//                       accept="image/*"
+//                       onChange={handleImageUpload}
+//                       disabled={uploadingImage}
+//                       className="hidden"
+//                     />
+//                   </label>
+//                 </div>
+//               </div>
+
 //               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 //                 <div>
 //                   <label className="mb-1 block text-xs font-semibold text-slate-700">
@@ -383,7 +484,7 @@
 
 //               <button
 //                 type="submit"
-//                 disabled={submitting}
+//                 disabled={submitting || uploadingImage}
 //                 className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
 //               >
 //                 <span>{submitting ? "Creating Account..." : "Create Account"}</span>
@@ -399,9 +500,9 @@
 //             </div>
 
 //             {/* Google */}
-//             <button
+//             <button  
 //               type="button"
-//               onClick={handleGoogleSignUp}
+//               onClick={handleGoogleSignIn}
 //               className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 sm:text-sm cursor-pointer"
 //             >
 //               <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
@@ -430,27 +531,6 @@
 //     </section>
 //   );
 // }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -493,6 +573,7 @@ export default function RegisterPage() {
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -616,20 +697,34 @@ export default function RegisterPage() {
   };
 
   const handleGoogleSignUp = async () => {
+    if (googleLoading) return;
+    setGoogleLoading(true);
     const toastId = toast.loading("Redirecting to Google...");
+
     try {
-      const { error: socialError } = await authClient.signIn.social({
+      const res = await authClient.signIn.social({
         provider: "google",
         callbackURL: "/",
+        errorCallbackURL: "/register",
       });
 
-      if (socialError) {
-        toast.error(socialError.message || "Google sign-up failed.", {
+      if (res?.error) {
+        toast.error(res.error.message || "Google sign-up failed.", {
           id: toastId,
         });
+        setGoogleLoading(false);
+        return;
       }
+
+      if (res?.data?.url) {
+        window.location.assign(res.data.url);
+        return;
+      }
+
+      toast.dismiss(toastId);
     } catch {
       toast.error("Unable to start Google sign-up.", { id: toastId });
+      setGoogleLoading(false);
     }
   };
 
@@ -729,7 +824,7 @@ export default function RegisterPage() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setRole(tab.id)}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm cursor-pointer ${
+                    className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
                       active
                         ? "bg-[#2563EB] text-white"
                         : "text-slate-600 hover:text-slate-900"
@@ -804,13 +899,15 @@ export default function RegisterPage() {
                 <div className="mb-1 flex items-center justify-between">
                   <label className="text-xs font-semibold text-slate-700">
                     Profile Photo URL or Upload{" "}
-                    <span className="font-normal text-slate-400">(Optional)</span>
+                    <span className="font-normal text-slate-400">
+                      (Optional)
+                    </span>
                   </label>
                   {imageUrl.trim() && (
                     <button
                       type="button"
                       onClick={() => setImageUrl("")}
-                      className="text-[11px] font-medium text-rose-600 hover:underline cursor-pointer"
+                      className="cursor-pointer text-[11px] font-medium text-rose-600 hover:underline"
                     >
                       Clear
                     </button>
@@ -862,7 +959,7 @@ export default function RegisterPage() {
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label="Toggle password visibility"
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-slate-600"
                     >
                       {showPassword ? (
                         <EyeOff className="h-4 w-4" />
@@ -893,7 +990,7 @@ export default function RegisterPage() {
                       type="button"
                       onClick={() => setShowConfirmPassword((prev) => !prev)}
                       aria-label="Toggle confirm password visibility"
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-slate-600"
                     >
                       {showConfirmPassword ? (
                         <EyeOff className="h-4 w-4" />
@@ -905,7 +1002,7 @@ export default function RegisterPage() {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 pt-0.5 text-xs text-slate-600 cursor-pointer">
+              <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-slate-600">
                 <input
                   type="checkbox"
                   checked={agreed}
@@ -933,9 +1030,11 @@ export default function RegisterPage() {
               <button
                 type="submit"
                 disabled={submitting || uploadingImage}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
               >
-                <span>{submitting ? "Creating Account..." : "Create Account"}</span>
+                <span>
+                  {submitting ? "Creating Account..." : "Create Account"}
+                </span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             </form>
@@ -950,8 +1049,9 @@ export default function RegisterPage() {
             {/* Google */}
             <button
               type="button"
+              disabled={googleLoading || submitting || uploadingImage}
               onClick={handleGoogleSignUp}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 sm:text-sm cursor-pointer"
+              className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60 sm:text-sm"
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
                 <path
@@ -971,7 +1071,7 @@ export default function RegisterPage() {
                   d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.23 2.7 1.26 6.61l4.02 3.11c.95-2.85 3.6-4.97 6.72-4.97z"
                 />
               </svg>
-              <span>Google</span>
+              <span>{googleLoading ? "Redirecting..." : "Google"}</span>
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 
+
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -16,6 +17,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 type StatusFilter = "all" | "success" | "pending" | "failed";
 
@@ -55,8 +57,37 @@ interface DirectoryUser {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+// JWT Bearer token & cookie 
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  // Client helper   token 
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 function extractArray<T>(payload: unknown, keys: string[] = []): T[] {
   if (Array.isArray(payload)) return payload as T[];
@@ -188,18 +219,16 @@ function MethodCell({ method }: { method?: string }) {
   );
 }
 
+// Transactions, users & appointments theke admin transaction records load kore 
 async function fetchAdminTransactions(
   signal?: AbortSignal
 ): Promise<TransactionRecord[]> {
   const [txRes, usersRes, apptRes] = await Promise.all([
-    fetch(`${API_URL}/transactions?includeAppointments=true`, {
-      cache: "no-store",
-      signal,
-    }).catch(() => null),
-    fetch(`${API_URL}/users`, { cache: "no-store", signal }).catch(() => null),
-    fetch(`${API_URL}/appointments`, { cache: "no-store", signal }).catch(
+    verifyApi("/transactions?includeAppointments=true", { signal }).catch(
       () => null
     ),
+    verifyApi("/users", { signal }).catch(() => null),
+    verifyApi("/appointments", { signal }).catch(() => null),
   ]);
 
   const usersList =
@@ -221,7 +250,7 @@ async function fetchAdminTransactions(
     ]);
   }
 
-  // Fallback: /transactions খালি থাকলে appointments থেকে দেখাও
+  // Fallback: /transactions khali appointments theke dekhai
   if (list.length === 0 && apptRes && apptRes.ok) {
     const appts = extractArray<TransactionRecord>(await apptRes.json(), [
       "appointments",
@@ -351,6 +380,7 @@ export default function AdminTransactionsPage() {
     });
   }, [dateFiltered, statusFilter]);
 
+  // Transaction status PATCH kore 
   async function handleSaveStatus(e: React.FormEvent) {
     e.preventDefault();
     if (!editTx) return;
@@ -359,9 +389,8 @@ export default function AdminTransactionsPage() {
 
     setSaving(true);
     try {
-      const res = await fetch(`${API_URL}/transactions/${id}`, {
+      const res = await verifyApi(`/transactions/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: editStatus,
           paymentStatus: editStatus,
@@ -415,7 +444,7 @@ export default function AdminTransactionsPage() {
         </div>
       </section>
 
-      {/* 4 KPI Cards */}
+      {/* 4  Cards */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <button
           type="button"

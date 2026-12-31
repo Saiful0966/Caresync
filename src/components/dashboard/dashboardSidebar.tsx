@@ -1,6 +1,5 @@
 
 
-
 "use client";
 
 import React, { useMemo, useState } from "react";
@@ -105,7 +104,7 @@ const MENU_BY_ROLE: Record<RoleKey, NavItem[]> = {
     },
     {
       label: "AI Health Assistant",
-      href: "/dashboard/ai-assistant",
+      href: "/ai-assistant",
       icon: Bot,
     },
     { label: "My Profile", href: "/dashboard/patient-profile", icon: User },
@@ -308,7 +307,7 @@ export default function DashboardSidebar() {
         </nav>
       </div>
 
-      {/* Logout — লাল বক্সের ভেতরে একটু ওপরে */}
+      {/* Logout  */}
       <div className="shrink-0 border-t border-slate-100 px-4 pt-3 pb-16">
         <button
           type="button"

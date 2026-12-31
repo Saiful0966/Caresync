@@ -1,7 +1,5 @@
 
 
-
-
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
@@ -246,9 +244,15 @@ export default function Navbar({ user: propUser, onLogout }: NavbarProps) {
 
     async function loadDoctorImage() {
       try {
+        const { getTokenFromClient } = await import("@/lib/getTokenFromClient");
+        const token = await getTokenFromClient();
         const res = await fetch(
           `${API_URL}/doctors/profile?email=${encodeURIComponent(email)}`,
-          { cache: "no-store", signal: controller.signal }
+          {
+            cache: "no-store",
+            signal: controller.signal,
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          }
         );
         if (!res.ok || !active) return;
 

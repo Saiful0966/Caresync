@@ -1,9 +1,9 @@
 
-
 "use client";
 
 import React, { useEffect, useState } from "react";
 import toast from "react-hot-toast";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 import {
   Camera,
   Edit3,
@@ -29,8 +29,22 @@ interface UserProfile {
 }
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
+
+//  Better Auth  JWT  Authorization: Bearer <token> 
+async function getAuthHeaders(includeJson = false): Promise<HeadersInit> {
+  const token = await getTokenFromClient();
+  const headers: Record<string, string> = {};
+
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 function normalizeGender(value?: string): "Male" | "Female" | "" {
   const v = String(value || "").trim().toLowerCase();
@@ -87,7 +101,11 @@ export default function PatientProfileSection({
           }
         }
 
+        //  GET /users- Bearer token  (Express verifyApi  401 )
+        const headers = await getAuthHeaders();
         const res = await fetch(`${API_URL}/users`, {
+          headers,
+          credentials: "include",
           cache: "no-store",
           signal: controller.signal,
         });
@@ -134,9 +152,12 @@ export default function PatientProfileSection({
     setSaving(true);
     try {
       const cleanUrl = form.imageUrl.trim();
+      //  PATCH /user/:id- Content-Type + Bearer token
+      const headers = await getAuthHeaders(true);
       const res = await fetch(`${API_URL}/user/${profile._id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers,
+        credentials: "include",
         body: JSON.stringify({
           name: form.name.trim(),
           phone: form.phone.trim(),

@@ -22,6 +22,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 interface ApiUser {
   _id?: string;
@@ -90,9 +91,38 @@ const STATUS_OPTIONS: AppointmentStatus[] = [
 ];
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+  process.env.NEXT_PUBLIC_API_URL || ""
 ).replace(/\/+$/, "");
 const PAGE_SIZE = 6;
+
+// JWT Bearer token & cookie 
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  // Client helper token 
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 const emptySubscribe = () => () => {};
 
@@ -168,10 +198,11 @@ function formatFee(fee?: number | string): string {
   return String(fee);
 }
 
+// Patients & appointments ekshathe load kore  patient rows 
 async function loadPatientsAndAppointments(signal?: AbortSignal) {
   const [usersRes, apptRes] = await Promise.all([
-    fetch(`${API_URL}/user?role=patient`, { cache: "no-store", signal }),
-    fetch(`${API_URL}/appointments`, { cache: "no-store", signal }),
+    verifyApi("/user?role=patient", { signal }),
+    verifyApi("/appointments", { signal }),
   ]);
 
   const rawUsers = usersRes.ok
@@ -280,6 +311,7 @@ export default function ManagePatientsPage() {
     };
   }, []);
 
+  // patients appointments & doctor details modal load kore 
   const handleOpenViewModal = async (patient: PatientRow) => {
     setViewingPatient(patient);
     setLoadingDetails(true);
@@ -291,11 +323,8 @@ export default function ManagePatientsPage() {
     setPatientAppointments(fallbackMatches);
 
     try {
-      const res = await fetch(
-        `${API_URL}/appointments?patientEmail=${encodeURIComponent(
-          patient.email
-        )}`,
-        { cache: "no-store" }
+      const res = await verifyApi(
+        `/appointments?patientEmail=${encodeURIComponent(patient.email)}`
       );
       if (res.ok) {
         const list = extractArray(await res.json()) as ApiAppointment[];
@@ -356,6 +385,7 @@ export default function ManagePatientsPage() {
     return filteredPatients.slice(start, start + PAGE_SIZE);
   }, [filteredPatients, safePage]);
 
+  // last appointment- status PATCH kore 
   const handleStatusChange = async (
     patient: PatientRow,
     nextStatus: AppointmentStatus
@@ -373,11 +403,13 @@ export default function ManagePatientsPage() {
         throw new Error("No appointment found for this patient");
       }
 
-      const res = await fetch(`${API_URL}/appointments/${targetApptId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
+      const res = await verifyApi(
+        `/appointments/${encodeURIComponent(targetApptId)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
 
       if (!res.ok) throw new Error("Status update failed");
 
@@ -407,9 +439,10 @@ export default function ManagePatientsPage() {
     }
   };
 
+  // Patient user DELETE 
   const handleDeletePatient = async (patient: PatientRow) => {
     try {
-      const res = await fetch(`${API_URL}/user/${patient.id}`, {
+      const res = await verifyApi(`/user/${encodeURIComponent(patient.id)}`, {
         method: "DELETE",
       });
       if (!res.ok) throw new Error("Delete failed");

@@ -1,4 +1,5 @@
 
+
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -19,6 +20,7 @@ import {
   UserPlus,
   CheckCircle2,
 } from "lucide-react";
+import { getTokenFromClient } from "@/lib/getTokenFromClient";
 
 type RoleTab = "all" | "doctor" | "patient" | "admin";
 type StatusFilter = "all" | "approved" | "pending" | "rejected";
@@ -40,7 +42,37 @@ interface UserRecord {
   createdAt?: string;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
+
+// JWT Bearer token & cookie 
+async function verifyApi(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const baseUrl = API_URL.replace(/\/+$/, "");
+  const url = path.startsWith("http")
+    ? path
+    : `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  // Client helper  token 
+  const rawToken = await getTokenFromClient();
+  const token = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(url, {
+    cache: "no-store",
+    credentials: "include",
+    ...init,
+    headers,
+  });
+}
 
 function normalizeRole(raw?: string): UserRole {
   const r = String(raw || "patient").toLowerCase();
@@ -95,7 +127,7 @@ export default function AllUsersPage() {
 
   const refreshUsers = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/user`, { cache: "no-store" });
+      const res = await verifyApi("/user");
       if (!res.ok) throw new Error("Failed to load users");
       const data = await res.json();
       setUsers(Array.isArray(data) ? data : []);
@@ -110,10 +142,7 @@ export default function AllUsersPage() {
     async function init() {
       setLoading(true);
       try {
-        const res = await fetch(`${API_URL}/user`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
+        const res = await verifyApi("/user", { signal: controller.signal });
         if (!res.ok) throw new Error("Failed to load users");
         const data = await res.json();
         if (!controller.signal.aborted) {
@@ -167,22 +196,22 @@ export default function AllUsersPage() {
     });
   }, [users, roleTab, statusFilter, search]);
 
+  // Doctor verification status PATCH kore 
   const handleDoctorStatusChange = async (
     user: UserRecord,
     nextStatus: DoctorStatus
   ) => {
     setBusyId(user._id);
     try {
-      const docStatusRes = await fetch(`${API_URL}/doctors/${user._id}/status`, {
+      const encodedId = encodeURIComponent(user._id);
+      const docStatusRes = await verifyApi(`/doctors/${encodedId}/status`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus }),
       });
 
       const userStatus = nextStatus === "approved" ? "active" : nextStatus;
-      await fetch(`${API_URL}/user/${user._id}`, {
+      await verifyApi(`/user/${encodedId}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: userStatus,
           verificationStatus: nextStatus,
@@ -220,6 +249,7 @@ export default function AllUsersPage() {
     }
   };
 
+  // User role PATCH 
   const handleRoleChange = async (user: UserRecord, nextRole: UserRole) => {
     if (normalizeRole(user.role) === nextRole) return;
     setBusyId(user._id);
@@ -229,9 +259,8 @@ export default function AllUsersPage() {
           ? { role: nextRole, verificationStatus: "pending", status: "pending" }
           : { role: nextRole, status: "active" };
 
-      const res = await fetch(`${API_URL}/user/${user._id}`, {
+      const res = await verifyApi(`/user/${encodeURIComponent(user._id)}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error("Role update failed");
@@ -251,6 +280,7 @@ export default function AllUsersPage() {
     }
   };
 
+  // new  user POST kore 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!createForm.email.trim()) {
@@ -264,9 +294,8 @@ export default function AllUsersPage() {
           ? { ...createForm, status: "pending", verificationStatus: "pending" }
           : { ...createForm, status: "active" };
 
-      const res = await fetch(`${API_URL}/user`, {
+      const res = await verifyApi("/user", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error("Failed to create user");
@@ -314,7 +343,7 @@ export default function AllUsersPage() {
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 cursor-pointer"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
           >
             <UserPlus className="h-4 w-4" />
             Add New User
@@ -328,28 +357,36 @@ export default function AllUsersPage() {
             <Users className="h-4 w-4 text-[#2563EB]" />
             <span>Total Users</span>
           </div>
-          <p className="mt-2 text-3xl font-bold text-slate-900">{counts.total}</p>
+          <p className="mt-2 text-3xl font-bold text-slate-900">
+            {counts.total}
+          </p>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-2xs">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <Stethoscope className="h-4 w-4 text-blue-600" />
             <span>Doctors</span>
           </div>
-          <p className="mt-2 text-3xl font-bold text-blue-700">{counts.doctors}</p>
+          <p className="mt-2 text-3xl font-bold text-blue-700">
+            {counts.doctors}
+          </p>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-2xs">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <HeartPulse className="h-4 w-4 text-emerald-600" />
             <span>Patients</span>
           </div>
-          <p className="mt-2 text-3xl font-bold text-emerald-700">{counts.patients}</p>
+          <p className="mt-2 text-3xl font-bold text-emerald-700">
+            {counts.patients}
+          </p>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-2xs">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <Shield className="h-4 w-4 text-amber-600" />
             <span>Admins</span>
           </div>
-          <p className="mt-2 text-3xl font-bold text-amber-700">{counts.admins}</p>
+          <p className="mt-2 text-3xl font-bold text-amber-700">
+            {counts.admins}
+          </p>
         </div>
       </section>
 
@@ -368,7 +405,7 @@ export default function AllUsersPage() {
                 key={tab.key}
                 type="button"
                 onClick={() => setRoleTab(tab.key)}
-                className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                   roleTab === tab.key
                     ? "bg-[#2563EB] text-white"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"
@@ -405,13 +442,19 @@ export default function AllUsersPage() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                  <td
+                    colSpan={5}
+                    className="px-4 py-8 text-center text-slate-500"
+                  >
                     Loading users...
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                  <td
+                    colSpan={5}
+                    className="px-4 py-8 text-center text-slate-500"
+                  >
                     No users found.
                   </td>
                 </tr>
@@ -449,13 +492,18 @@ export default function AllUsersPage() {
 
                       <td className="px-4 py-3">
                         <select
-                          aria-label={`Change role for ${user.name || user.email}`}
+                          aria-label={`Change role for ${
+                            user.name || user.email
+                          }`}
                           value={role}
                           disabled={isBusy}
                           onChange={(e) =>
-                            void handleRoleChange(user, e.target.value as UserRole)
+                            void handleRoleChange(
+                              user,
+                              e.target.value as UserRole
+                            )
                           }
-                          className={`rounded-full border px-3 py-1 text-xs font-semibold outline-none disabled:opacity-60 cursor-pointer ${
+                          className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold outline-none disabled:opacity-60 ${
                             role === "doctor"
                               ? "border-blue-200 bg-blue-50 text-blue-700"
                               : role === "admin"
@@ -472,7 +520,9 @@ export default function AllUsersPage() {
                       <td className="px-4 py-3">
                         {role === "doctor" ? (
                           <select
-                            aria-label={`Doctor status for ${user.name || user.email}`}
+                            aria-label={`Doctor status for ${
+                              user.name || user.email
+                            }`}
                             value={docStatus}
                             disabled={isBusy}
                             onChange={(e) =>
@@ -481,7 +531,7 @@ export default function AllUsersPage() {
                                 e.target.value as DoctorStatus
                               )
                             }
-                            className={`rounded-full border px-3 py-1 text-xs font-semibold outline-none disabled:opacity-60 cursor-pointer ${
+                            className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold outline-none disabled:opacity-60 ${
                               docStatus === "rejected"
                                 ? "border-rose-200 bg-rose-50 text-rose-700"
                                 : docStatus === "pending"
@@ -510,7 +560,7 @@ export default function AllUsersPage() {
                           type="button"
                           onClick={() => setDetailsUser(user)}
                           title="View Details"
-                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-blue-50 cursor-pointer"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-blue-50"
                         >
                           <Eye className="h-4 w-4" />
                           View
@@ -530,13 +580,15 @@ export default function AllUsersPage() {
           <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between border-b border-slate-100 pb-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">User Details</h2>
+                <h2 className="text-lg font-bold text-slate-900">
+                  User Details
+                </h2>
                 <p className="text-xs text-slate-500">Account overview</p>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailsUser(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -552,7 +604,9 @@ export default function AllUsersPage() {
               </div>
               <div className="flex items-center gap-2">
                 <Award className="h-4 w-4 text-slate-400" />
-                <span className="capitalize">{normalizeRole(detailsUser.role)}</span>
+                <span className="capitalize">
+                  {normalizeRole(detailsUser.role)}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <FileBadge2 className="h-4 w-4 text-slate-400" />
@@ -567,7 +621,7 @@ export default function AllUsersPage() {
               <button
                 type="button"
                 onClick={() => setDetailsUser(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
               >
                 Close
               </button>
@@ -580,14 +634,16 @@ export default function AllUsersPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
           <form
             onSubmit={(e) => void handleCreateUser(e)}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-3"
+            className="w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-base font-bold text-slate-900">Add New User</h2>
+              <h2 className="text-base font-bold text-slate-900">
+                Add New User
+              </h2>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -596,7 +652,9 @@ export default function AllUsersPage() {
               type="text"
               required
               value={createForm.name}
-              onChange={(e) => setCreateForm((p) => ({ ...p, name: e.target.value }))}
+              onChange={(e) =>
+                setCreateForm((p) => ({ ...p, name: e.target.value }))
+              }
               placeholder="Full Name"
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
@@ -604,14 +662,19 @@ export default function AllUsersPage() {
               type="email"
               required
               value={createForm.email}
-              onChange={(e) => setCreateForm((p) => ({ ...p, email: e.target.value }))}
+              onChange={(e) =>
+                setCreateForm((p) => ({ ...p, email: e.target.value }))
+              }
               placeholder="Email"
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
             <select
               value={createForm.role}
               onChange={(e) =>
-                setCreateForm((p) => ({ ...p, role: e.target.value as UserRole }))
+                setCreateForm((p) => ({
+                  ...p,
+                  role: e.target.value as UserRole,
+                }))
               }
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             >
@@ -623,14 +686,14 @@ export default function AllUsersPage() {
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold cursor-pointer"
+                className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={busyId === "create"}
-                className="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="cursor-pointer rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white"
               >
                 Create
               </button>
