@@ -14,18 +14,22 @@ const globalForMongo = globalThis as typeof globalThis & {
   _mongoClient?: MongoClient;
 };
 
-const client =
-  globalForMongo._mongoClient ??
-  new MongoClient(uri, {
-    serverSelectionTimeoutMS: 10000,
-    connectTimeoutMS: 10000,
-    maxPoolSize: 10,
-    minPoolSize: 0,
-    maxIdleTimeMS: 10000,
-  });
+function getClient(): MongoClient {
+  const existing = globalForMongo._mongoClient;
 
-globalForMongo._mongoClient = client;
+  const isClosed =
+    !existing ||
+    (existing as unknown as { topology?: { isDestroyed?: () => boolean } })
+      .topology?.isDestroyed?.() === true;
 
+  if (isClosed) {
+    globalForMongo._mongoClient = new MongoClient(uri!);
+  }
+
+  return globalForMongo._mongoClient!;
+}
+
+const client = getClient();
 const db = client.db("caresync");
 
 const ALLOWED_SIGNUP_ROLES = new Set(["Doctor", "Patient"]);
@@ -104,7 +108,7 @@ export const auth = betterAuth({
     cookieCache: {
       enabled: true,
       strategy: "jwt",
-      maxAge: 60 * 60 * 24,
+      maxAge: 60 * 60 * 24 * 7
     },
   },
 });
